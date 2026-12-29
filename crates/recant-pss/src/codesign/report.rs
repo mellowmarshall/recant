@@ -48,6 +48,13 @@ impl CodesignPoint {
     }
 }
 
+const USAGE: &str =
+    "recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
+  Run from a GF180 discovery workspace with 48-interval Fredkin tables.
+  The default is 10 MHz and both planes. The CMOS reference spans 1 to 100 MHz.
+  Use 1 MHz with --plane keepout for the certified wound coils.
+  Uses the local lab.db when present. An explicit DIR must contain lab.db.";
+
 impl CodesignReport {
     #[doc = "Return deterministic JSON without host, timing or laboratory metadata."]
     pub fn json(&self) -> Value {
@@ -55,47 +62,58 @@ impl CodesignReport {
             "f_hz":self.f_hz, "circuit":"fredkin", "seed":5, "vdd_v":1.9,
             "steps":core::STEPS, "intervals":48, "phase_limit_deg":core::PHASE_LIMIT_DEG,
             "model":"driven sine, four parallel tanks, per-phase and per-corner lossless trim",
-            "energy_basis":"fJ per core per clock, core plus tank only, excludes tree and driver",
+            "energy_basis":"fJ per core per clock; system_advantage_x (core_tank_advantage_x) covers core plus resonant tank losses only, excluding oscillator driver and clock-tree distribution",
             "em3d_basis":"geometry at 25 C ambient and 10 mA RMS winding current, catalog at certified conditions",
-            "cmos_control":"GF180 static Q2, two Fredkin operations per clock, edges scaled to 0.2% of period",
+            "cmos_control":"GF180 static Q2 2-word 140-MOS Fredkin control (6 flip-flops), two Fredkin operations per clock, edges scaled to 0.2% of period",
             "cmos_reference":if self.cmos_interpolated {"period_interpolation"} else {"ngspice"},
+            "notes":[
+                "Baseline GF180 CMOS reference is the existing 2-word 140-MOS Fredkin control (6 flip-flops).",
+                "system_advantage_x (core_tank_advantage_x) covers core plus resonant tank losses only, excluding oscillator driver and clock-tree distribution."
+            ],
             "points":self.points.iter().map(CodesignPoint::json).collect::<Vec<_>>(),
             "interface_b_off_frequency":self.off_frequency.iter().map(|(id,f)|json!({"id":id,"f_hz":f})).collect::<Vec<_>>()
         })
     }
 }
 
-pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<Value> {
+pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     let mut mhz = None;
     let mut planes = None;
     let mut lab = None;
     while let Some(key) = args.next() {
-        let value = args
-            .next()
-            .filter(|s| !s.is_empty() && !s.starts_with("--"))
-            .ok_or_else(|| format!("missing value for {key}"))?;
         match key.as_str() {
-            "--freq-mhz" if mhz.is_none() => {
-                mhz = Some(value.parse::<f64>().map_err(|_| "invalid frequency")?);
+            "-h" | "--help" => return Ok(USAGE.into()),
+            "--freq-mhz" | "--plane" | "--lab-root" => {
+                let value = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--") && s != "-h")
+                    .ok_or_else(|| format!("missing value for {key}"))?;
+                match key.as_str() {
+                    "--freq-mhz" if mhz.is_none() => {
+                        mhz = Some(value.parse::<f64>().map_err(|_| "invalid frequency")?);
+                    }
+                    "--plane" if planes.is_none() => {
+                        planes = Some(match value.as_str() {
+                            "keepout" => Planes::KeepOut,
+                            "solid" => Planes::Solid,
+                            "both" => Planes::Both,
+                            _ => return Err("expected keepout, solid or both".into()),
+                        });
+                    }
+                    "--lab-root" if lab.is_none() => lab = Some(PathBuf::from(value)),
+                    _ => return Err(format!("unknown or repeated option {key}")),
+                }
             }
-            "--plane" if planes.is_none() => {
-                planes = Some(match value.as_str() {
-                    "keepout" => Planes::KeepOut,
-                    "solid" => Planes::Solid,
-                    "both" => Planes::Both,
-                    _ => return Err("expected keepout, solid or both".into()),
-                });
-            }
-            "--lab-root" if lab.is_none() => lab = Some(PathBuf::from(value)),
             _ => return Err(format!("unknown or repeated option {key}")),
         }
     }
     let workspace = env::current_dir().map_err(|e| e.to_string())?;
     Ok(run_codesign(
         &workspace,
-        mhz.unwrap_or(10.) * 1e6,
+        (mhz.unwrap_or(10.) * 1e6).round(),
         planes.unwrap_or(Planes::Both),
         lab.as_deref(),
     )?
-    .json())
+    .json()
+    .to_string())
 }

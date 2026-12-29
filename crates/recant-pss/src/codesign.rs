@@ -6,7 +6,9 @@ use crate::{Circuit, Result};
 use coil::Coil;
 use core::Core;
 use recant_em3d::{Family, Geometry, ReferencePlane, optimize};
+use recant_lab::RetryScreen;
 pub(crate) use report::cli;
+use serde_json::Value;
 use std::{f64::consts::TAU, path::Path};
 
 #[derive(Clone, Debug)]
@@ -73,9 +75,9 @@ pub struct CornerEnergy {
     pub e_tank_fj: f64,
     #[doc = "Core plus resonator dissipation. Excludes distribution and driver overhead."]
     pub e_total_fj: f64,
-    #[doc = "Signed supply and clock work of the paired static CMOS control."]
+    #[doc = "Signed supply and clock work of the 2-word 140-MOS static CMOS Fredkin control (6 flip-flops)."]
     pub cmos_ref_fj: f64,
-    #[doc = "Static CMOS work divided by core plus resonator work."]
+    #[doc = "Static CMOS work divided by core plus resonant tank work only (excludes oscillator driver and clock-tree distribution)."]
     pub system_advantage_x: f64,
 }
 
@@ -130,6 +132,27 @@ fn tank_loss(stored: f64, q: f64) -> f64 {
     TAU * stored / q
 }
 
+fn array_count(c_res_f: f64, largest: f64) -> Result<f64> {
+    if !positive(c_res_f) || !positive(largest) || c_res_f < largest {
+        return Err("tank cannot fit a representable positive core count".into());
+    }
+    let mut count = (c_res_f / largest).floor();
+    if !(1.0..=9_007_199_254_740_991.).contains(&count) {
+        return Err("tank cannot fit a representable positive core count".into());
+    }
+    if c_res_f - count * largest < 0. {
+        if count > 1. {
+            count -= 1.;
+        } else {
+            return Err("array load exceeds tank capacitance".into());
+        }
+    }
+    if c_res_f - count * largest < 0. {
+        return Err("array load exceeds tank capacitance".into());
+    }
+    Ok(count)
+}
+
 #[doc = "At resonance each phase needs C_res = 1/(omega² L_eff). With peak sine"]
 #[doc = "amplitude A about the DC midpoint, E_stored = 4 C_res A²/(2 N) joules per core."]
 #[doc = "E_loss = 2 pi E_stored/Q = 4 (A²/2) G/(f N) joules, G = omega C_res/Q."]
@@ -137,10 +160,7 @@ fn tank_loss(stored: f64, q: f64) -> f64 {
 fn couple(coil: Coil, c: &Circuit, cores: &[Core]) -> Result<CodesignPoint> {
     let c_res_f = ((TAU * c.hz).powi(2) * coil.l_eff_h).recip();
     let largest = cores.iter().flat_map(|v| v.c_clk_f).fold(0., f64::max);
-    let count = (c_res_f / largest).floor();
-    if !(1.0..=9_007_199_254_740_991.).contains(&count) {
-        return Err("tank cannot fit a representable positive core count".into());
-    }
+    let count = array_count(c_res_f, largest)?;
     let peak = c.amplitudes().1;
     let i_reactive_rms_a = TAU * c.hz * c_res_f * peak / 2_f64.sqrt();
     let e_stored_fj = 4. * 0.5 * c_res_f * peak.powi(2) * 1e15 / count;
@@ -160,7 +180,7 @@ fn couple(coil: Coil, c: &Circuit, cores: &[Core]) -> Result<CodesignPoint> {
             return Err("invalid coupled energy".into());
         }
         let c_trim_f = v.c_clk_f.map(|load| c_res_f - count * load);
-        if c_trim_f.iter().any(|&cap| cap < 0.) {
+        if c_trim_f.iter().any(|&cap| !cap.is_finite() || cap < 0.) {
             return Err("array load exceeds tank capacitance".into());
         }
         corners.push(CornerEnergy {
@@ -197,6 +217,65 @@ fn couple(coil: Coil, c: &Circuit, cores: &[Core]) -> Result<CodesignPoint> {
     })
 }
 
+fn screen_qualified(
+    lab: Option<&RetryScreen>,
+    cell: &Circuit,
+    planes: Planes,
+) -> Result<Vec<CoilSource>> {
+    let mut qualified = Vec::new();
+    for family in [Family::Air, Family::Pcb, Family::Package] {
+        let solid = ReferencePlane::SolidCopper {
+            height_m: if family == Family::Package {
+                250e-6
+            } else {
+                1.6e-3
+            },
+            thickness_m: 35e-6,
+        };
+        let keep = ReferencePlane::KeepOut;
+        let boundaries = match planes {
+            Planes::KeepOut => &[keep][..],
+            Planes::Solid => &[solid][..],
+            Planes::Both => &[keep, solid][..],
+        };
+        for &plane in boundaries {
+            let source = CoilSource::Qualified { family, plane };
+            if !core::point_blocked(lab, cell, &source)? {
+                qualified.push(source);
+            }
+        }
+    }
+    Ok(qualified)
+}
+
+struct CertifiedCatalog {
+    entries: Vec<Value>,
+    off_frequency: Vec<(String, f64)>,
+}
+
+fn screen_certified(lab: Option<&RetryScreen>, cell: &Circuit) -> Result<CertifiedCatalog> {
+    let mut entries = Vec::new();
+    let mut off_frequency = Vec::new();
+    for entry in coil::catalog()? {
+        let freq = entry["f_hz"]
+            .as_f64()
+            .ok_or("missing certified frequency")?;
+        let id = entry["id"].as_str().ok_or("missing Interface B id")?;
+        if freq == cell.hz {
+            let source = CoilSource::CertifiedInterfaceB { id: id.into() };
+            if !core::point_blocked(lab, cell, &source)? {
+                entries.push(entry);
+            }
+        } else {
+            off_frequency.push((id.into(), freq));
+        }
+    }
+    Ok(CertifiedCatalog {
+        entries,
+        off_frequency,
+    })
+}
+
 #[doc = "Screen the baseline, evaluate one coil and solve the three GF180 corners."]
 #[doc = "The workspace must contain the 48-interval discovery tables. A supplied lab"]
 #[doc = "directory must contain a readable lab.db. Otherwise use the workspace database if present."]
@@ -206,7 +285,11 @@ pub fn evaluate_coupled(
     source: CoilSource,
     lab_root: Option<&Path>,
 ) -> Result<CodesignPoint> {
-    let mut cell = core::screen(workspace, f_hz, lab_root)?;
+    let (mut cell, lab) = core::screen(workspace, f_hz, lab_root)?;
+    if core::point_blocked(lab.as_ref(), &cell, &source)? {
+        let (family, plane) = source.screen_labels();
+        return Err(format!("lab screening blocked {family} {plane}"));
+    }
     let coil = match &source {
         CoilSource::CertifiedInterfaceB { id } => {
             let entries = coil::catalog()?;
@@ -232,49 +315,42 @@ pub fn run_codesign(
     planes: Planes,
     lab_root: Option<&Path>,
 ) -> Result<CodesignReport> {
-    let mut cell = core::screen(workspace, f_hz, lab_root)?;
+    let (mut cell, lab) = core::screen(workspace, f_hz, lab_root)?;
+    let qualified = screen_qualified(lab.as_ref(), &cell, planes)?;
+    let pre_certified = if qualified.is_empty() {
+        let catalog = screen_certified(lab.as_ref(), &cell)?;
+        if catalog.entries.is_empty() {
+            return Err("lab screening blocked all codesign points".into());
+        }
+        Some(catalog)
+    } else {
+        None
+    };
     let cores = core::solve(workspace, &mut cell)?;
-    let grid = optimize(f_hz)?;
+    let catalog = match pre_certified {
+        Some(found) => found,
+        None => screen_certified(lab.as_ref(), &cell)?,
+    };
+    let grid = if qualified.is_empty() {
+        Vec::new()
+    } else {
+        optimize(f_hz)?
+    };
     let mut points = Vec::new();
-    for family in [Family::Air, Family::Pcb, Family::Package] {
-        let solid = ReferencePlane::SolidCopper {
-            height_m: if family == Family::Package {
-                250e-6
-            } else {
-                1.6e-3
-            },
-            thickness_m: 35e-6,
-        };
-        let keep = ReferencePlane::KeepOut;
-        let boundaries = match planes {
-            Planes::KeepOut => &[keep][..],
-            Planes::Solid => &[solid][..],
-            Planes::Both => &[keep, solid][..],
-        };
-        for &plane in boundaries {
-            let source = CoilSource::Qualified { family, plane };
-            let coil = Coil::physical(source, &grid, f_hz)
-                .map_err(|e| format!("{family:?} {plane:?}: {e}"))?;
-            points.push(couple(coil, &cell, &cores)?);
-        }
+    for source in qualified {
+        let (family, plane) = source.screen_labels();
+        let coil =
+            Coil::physical(source, &grid, f_hz).map_err(|e| format!("{family} {plane}: {e}"))?;
+        points.push(couple(coil, &cell, &cores)?);
     }
-    let mut off_frequency = Vec::new();
-    for entry in coil::catalog()? {
-        let freq = entry["f_hz"]
-            .as_f64()
-            .ok_or("missing certified frequency")?;
-        if freq == f_hz {
-            points.push(couple(Coil::certified(&entry, f_hz)?, &cell, &cores)?);
-        } else {
-            let id = entry["id"].as_str().ok_or("missing Interface B id")?;
-            off_frequency.push((id.into(), freq));
-        }
+    for entry in catalog.entries {
+        points.push(couple(Coil::certified(&entry, f_hz)?, &cell, &cores)?);
     }
     Ok(CodesignReport {
         f_hz,
         cmos_interpolated: core::reference(f_hz)?.1,
         points,
-        off_frequency,
+        off_frequency: catalog.off_frequency,
     })
 }
 

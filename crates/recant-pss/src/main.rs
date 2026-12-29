@@ -2,7 +2,10 @@
 use std::env;
 
 fn main() -> std::process::ExitCode {
-    if env::args().skip(1).any(|s| s == "--help") {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let codesign = args.first().map(String::as_str) == Some("codesign")
+        && args.get(1).is_none_or(|s| s.starts_with('-'));
+    if !codesign && args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
         println!(
             "recant-pss WORKSPACE fredkin|sram|array|asap7|xor|weak|mac-a|mac-b|row
   --live                 compare with ngspice 45.2
@@ -42,7 +45,7 @@ recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
         );
         return std::process::ExitCode::SUCCESS;
     }
-    match recant_pss::simulate(env::args().skip(1)) {
+    match recant_pss::simulate(args.into_iter()) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

@@ -112,6 +112,162 @@ fn cold_dead_card_and_exact_hot_failure_block_matching_frequency() {
     }
 }
 
+#[test]
+fn fractional_mhz_rounds_to_exact_integer_hz_for_dead_cards() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    for (mhz, hz, other_mhz) in [
+        ("16.1", 16_100_000_u64, "16.2"),
+        ("4.1", 4_100_000_u64, "4.2"),
+        ("8.2", 8_200_000_u64, "8.3"),
+    ] {
+        let lab = tempdir().unwrap();
+        recant_lab::log_card(
+            lab.path(),
+            json!({
+                "card_id":"FREQ","domain":"simulation","kind":"DEAD",
+                "title":"Fractional MHz dead point","summary":"Exact integer Hz match",
+                "reopen_condition":"Re-measure frequency",
+                "measured":{"match_rules":[{"all":[{"field":"f_hz","eq":hz}]}]}
+            }),
+            None,
+        )
+        .unwrap();
+        reject(
+            cli(root)
+                .args(["--freq-mhz", mhz, "--lab-root"])
+                .arg(lab.path()),
+            "blocked baseline",
+        );
+        reject(
+            cli(root)
+                .args(["--freq-mhz", other_mhz, "--lab-root"])
+                .arg(lab.path()),
+            "missing TT GF180 LUT",
+        );
+    }
+}
+
+#[test]
+fn family_and_plane_dead_card_blocks_only_matching_point() {
+    use recant_em3d::{Family, ReferencePlane};
+    use recant_pss::codesign::{CoilSource, evaluate_coupled};
+
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let lab = tempdir().unwrap();
+    recant_lab::log_card(
+        lab.path(),
+        json!({
+            "card_id":"PKG-SOLID","domain":"simulation","kind":"DEAD",
+            "title":"Package over solid plane","summary":"Blocked package solid point",
+            "reopen_condition":"Increase copper clearance",
+            "measured":{"match_rules":[{"all":[
+                {"field":"family","eq":"Package"},
+                {"field":"plane","eq":"solid"}
+            ]}]}
+        }),
+        None,
+    )
+    .unwrap();
+    let solid_pkg = ReferencePlane::SolidCopper {
+        height_m: 250e-6,
+        thickness_m: 35e-6,
+    };
+    let solid_board = ReferencePlane::SolidCopper {
+        height_m: 1.6e-3,
+        thickness_m: 35e-6,
+    };
+    let blocked = evaluate_coupled(
+        root,
+        10e6,
+        CoilSource::Qualified {
+            family: Family::Package,
+            plane: solid_pkg,
+        },
+        Some(lab.path()),
+    )
+    .unwrap_err();
+    assert!(blocked.contains("blocked"), "{blocked}");
+
+    for clear_source in [
+        CoilSource::Qualified {
+            family: Family::Air,
+            plane: solid_board,
+        },
+        CoilSource::Qualified {
+            family: Family::Pcb,
+            plane: solid_board,
+        },
+        CoilSource::Qualified {
+            family: Family::Package,
+            plane: ReferencePlane::KeepOut,
+        },
+    ] {
+        let err = evaluate_coupled(root, 10e6, clear_source, Some(lab.path())).unwrap_err();
+        assert!(err.contains("missing TT GF180 LUT"), "{err}");
+    }
+
+    let solid_lab = tempdir().unwrap();
+    recant_lab::log_card(
+        solid_lab.path(),
+        json!({
+            "card_id":"SOLID-ONLY","domain":"simulation","kind":"DEAD",
+            "title":"Solid plane dead","summary":"Block solid plane",
+            "reopen_condition":"Re-measure",
+            "measured":{"match_rules":[{"all":[{"field":"plane","eq":"solid"}]}]}
+        }),
+        None,
+    )
+    .unwrap();
+    reject(
+        cli(root)
+            .args(["--plane", "solid", "--lab-root"])
+            .arg(solid_lab.path()),
+        "blocked all codesign points",
+    );
+    reject(
+        cli(root)
+            .args(["--plane", "keepout", "--lab-root"])
+            .arg(solid_lab.path()),
+        "missing TT GF180 LUT",
+    );
+}
+
+#[test]
+fn codesign_help_flags_exit_zero_and_missing_lab_notice_is_neutral() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let short = cli(root).arg("-h").output().unwrap();
+    let long = cli(root).arg("--help").output().unwrap();
+    let after_opt = cli(root).args(["--freq-mhz", "10", "-h"]).output().unwrap();
+    for out in [&short, &long, &after_opt] {
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout.clone()).unwrap();
+        assert!(
+            text.contains("recant-pss codesign")
+                && text.contains("--freq-mhz")
+                && text.contains("--plane")
+                && text.contains("--lab-root"),
+            "{text}"
+        );
+        assert!(!text.contains("recant-pss discover"), "{text}");
+    }
+    assert_eq!(short.stdout, long.stdout);
+    assert_eq!(short.stdout, after_opt.stdout);
+    reject(cli(root).arg("-x"), "unknown");
+
+    let no_lab = cli(root).output().unwrap();
+    assert_eq!(no_lab.status.code(), Some(1));
+    let stderr = String::from_utf8(no_lab.stderr).unwrap();
+    assert!(
+        stderr.contains("Proceeding without lab retry screening"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Discovery will skip"), "{stderr}");
+}
+
 #[cfg(unix)]
 #[cfg(feature = "opt-in")]
 #[test]

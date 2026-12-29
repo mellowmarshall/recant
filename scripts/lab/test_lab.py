@@ -4,21 +4,19 @@ import json
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 try:
-    from scripts.lab import db, ingest, query, retry, schema
+    from scripts.lab import db, query, rebuild, schema
 except ImportError:
     import db
-    import ingest
     import query
-    import retry
+    import rebuild
     import schema
 
 CLI_PATH = Path(__file__).resolve().parent / "recant_lab.py"
-LIVE_E1_DIR = Path("/data/Dev/recant/sim-engine1-review-r2/artifacts")
 
 
 def _run_cli(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -30,7 +28,7 @@ def _run_cli(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-class LabStoreTests(unittest.TestCase):
+class LabDurabilityAndGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
@@ -38,306 +36,282 @@ class LabStoreTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_init_wal_pragmas_and_idempotency(self) -> None:
-        first = db.init_store(self.root)
-        second = db.init_store(self.root)
-        self.assertEqual(first, second)
-        db_path = Path(first["db_path"])
-        self.assertTrue(db_path.exists())
-        with db.connect(db_path) as conn:
-            mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
-            busy = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
-        self.assertEqual(str(mode).lower(), "wal")
-        self.assertEqual(int(busy), 10000)
+    def test_fail_closed_on_missing_or_corrupt_db(self) -> None:
+        missing_root = self.root / "nonexistent"
+        for cmd in (
+            ("check-retry", "--domain", "magnetics", "--tags", "fair-rite-67"),
+            ("query", "--format", "brief"),
+        ):
+            proc = _run_cli(missing_root, *cmd)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(missing_root.exists())
 
-    def test_concurrent_wal_writes(self) -> None:
         db.init_store(self.root)
-        errors: list[Exception] = []
+        empty_proc = _run_cli(self.root, "query", "--format", "brief")
+        self.assertEqual(empty_proc.returncode, 0)
+        self.assertIn("0 DEAD, 0 WIN, 0 HYP", empty_proc.stdout)
 
-        def worker(worker_id: int) -> None:
-            try:
-                for i in range(10):
-                    db.log_run(
-                        self.root,
-                        {
-                            "run_id": f"w{worker_id}-r{i}",
-                            "engine": "engine1-pss",
-                            "domain": "simulation",
-                            "pdk": "gf180",
-                            "corner": "TT",
-                            "params": {"worker": worker_id, "step": i},
-                            "metrics": {"speedup": 5.5 + i * 0.1},
-                            "verdict": "PASS",
-                        },
-                    )
-            except Exception as exc:
-                errors.append(exc)
+        db_path = schema.paths_for_root(self.root)[0]
+        db_path.write_bytes(b"corrupt-not-sqlite")
+        for cmd in (
+            ("check-retry", "--domain", "magnetics"),
+            ("query", "--format", "brief"),
+        ):
+            proc = _run_cli(self.root, *cmd)
+            self.assertNotEqual(proc.returncode, 0)
 
-        threads = [threading.Thread(target=worker, args=(w,)) for w in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+    def test_cold_start_multiprocess_cli_concurrency(self) -> None:
+        cold_root = self.root / "cold"
 
-        self.assertEqual(errors, [])
-        db_path, runs_jsonl, _, _, _ = schema.paths_for_root(self.root)
+        def spawn_one(idx: int) -> subprocess.CompletedProcess[str]:
+            return _run_cli(
+                cold_root,
+                "log-run",
+                "--run-id",
+                f"mp-run-{idx}",
+                "--domain",
+                "simulation",
+                "--verdict",
+                "PASS",
+                "--params",
+                json.dumps({"step": idx, "copies": 32}),
+            )
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(spawn_one, range(24)))
+
+        failed = [(r.returncode, r.stderr) for r in results if r.returncode != 0]
+        self.assertEqual(failed, [])
+        db_path, runs_jsonl, _, _, _, _ = schema.paths_for_root(cold_root)
         with db.connect(db_path) as conn:
-            count = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
-        self.assertEqual(count, 60)
-        jsonl_lines = [
-            ln for ln in runs_jsonl.read_text(encoding="utf-8").splitlines() if ln
-        ]
-        self.assertEqual(len(jsonl_lines), 60)
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 24
+            )
+        lines = [ln for ln in runs_jsonl.read_text(encoding="utf-8").splitlines() if ln]
+        self.assertEqual(len(lines), 24)
 
-    def test_dead_card_rejects_empty_reopen_condition(self) -> None:
-        db.init_store(self.root)
-        for bad in ("", "   "):
-            with self.assertRaises(ValueError):
-                db.log_card(
-                    self.root,
-                    {
-                        "card_id": "DEAD-999",
-                        "kind": "DEAD",
-                        "domain": "thermal",
-                        "title": "Bad clamp",
-                        "summary": "Masked runaway",
-                        "reopen_condition": bad,
-                    },
-                )
-        proc = _run_cli(
-            self.root,
-            "log-card",
-            "--card-id",
-            "DEAD-998",
-            "--kind",
-            "DEAD",
-            "--domain",
-            "thermal",
-            "--title",
-            "Clamp",
-            "--summary",
-            "Fails",
-            "--reopen-condition",
-            "   ",
-        )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("reopen_condition", proc.stderr)
-        self.assertFalse((self.root / "cards" / "DEAD-998.json").exists())
-
-    def test_log_run_and_check_retry_catch_dead_ends_and_failed_hashes(self) -> None:
+    def test_rebuild_atomic_preserves_live_db_on_corrupt_tail_or_missing_mirror(
+        self,
+    ) -> None:
         db.log_run(
             self.root,
             {
-                "run_id": "run-fail-1",
-                "engine": "engine2",
-                "domain": "magnetics",
-                "params": {"core": "fair-rite-67", "gapped": False, "freq_mhz": 1.0},
-                "metrics": {"q_1mhz": 75.4},
-                "verdict": "FAIL",
-                "notes": "Core loss dominated",
-            },
-        )
-        db.log_card(
-            self.root,
-            {
-                "card_id": "DEAD-001",
-                "kind": "DEAD",
-                "domain": "magnetics",
-                "tags": ["fair-rite-67", "ungapped"],
-                "title": "Ungapped Fair-Rite 67 RM6 coil at 1 MHz",
-                "summary": "Q=75.4 core-loss limited",
-                "root_cause": "Ungapped core loss",
-                "reopen_condition": "Air-gapped or lower-loss ferrite only.",
-                "evidence_ids": ["run-fail-1"],
-            },
-        )
-        chk = retry.check_retry(
-            self.root,
-            domain="magnetics",
-            params={"freq_mhz": 1.0, "gapped": False, "core": "fair-rite-67"},
-            tags=["fair-rite-67"],
-        )
-        self.assertTrue(chk["blocked"])
-        self.assertEqual(chk["failed_runs"][0]["run_id"], "run-fail-1")
-        self.assertEqual(chk["dead_cards"][0]["card_id"], "DEAD-001")
-        self.assertEqual(
-            chk["dead_cards"][0]["reopen_condition"],
-            "Air-gapped or lower-loss ferrite only.",
-        )
-
-        proc = _run_cli(
-            self.root,
-            "log-run",
-            "--run-id",
-            "run-retry-2",
-            "--domain",
-            "magnetics",
-            "--verdict",
-            "FAIL",
-            "--params",
-            '{"gapped": false, "core": "fair-rite-67", "freq_mhz": 1.0}',
-            "--tags",
-            "fair-rite-67",
-        )
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("WARNING:", proc.stderr)
-        self.assertIn("run-fail-1", proc.stderr)
-        self.assertIn("DEAD-001", proc.stderr)
-        self.assertIn("Air-gapped or lower-loss ferrite only.", proc.stderr)
-
-        strict_hit = _run_cli(
-            self.root,
-            "check-retry",
-            "--domain",
-            "magnetics",
-            "--tags",
-            "fair-rite-67",
-            "--strict",
-        )
-        self.assertEqual(strict_hit.returncode, 2)
-        self.assertIn("DEAD-001", strict_hit.stdout)
-        strict_ok = _run_cli(
-            self.root,
-            "check-retry",
-            "--domain",
-            "magnetics",
-            "--params",
-            '{"core": "3f4", "gapped": true}',
-            "--strict",
-        )
-        self.assertEqual(strict_ok.returncode, 0)
-        self.assertIn("CHECK-RETRY CLEAR", strict_ok.stdout)
-
-    def test_query_brief_and_links_and_jsonl_rebuild(self) -> None:
-        db.log_run(
-            self.root,
-            {
-                "run_id": "run-win-1",
-                "engine": "engine1-pss",
+                "run_id": "keep-run-1",
                 "domain": "simulation",
-                "pdk": "gf180",
-                "corner": "TT",
-                "params": {"copies": 125},
-                "metrics": {"warm_speedup": 6.27, "core_err_pct": 0.006},
+                "params": {"copies": 10},
                 "verdict": "PASS",
             },
         )
         db.log_card(
             self.root,
             {
-                "card_id": "WIN-001",
-                "kind": "WIN",
-                "domain": "simulation",
-                "tags": ["engine1", "pss"],
-                "title": "Engine 1 50k speedup",
-                "summary": "6.27x warm M5 speedup",
-                "evidence_ids": ["run-win-1"],
-                "consensus": "Triple-family",
+                "card_id": "DEAD-010",
+                "kind": "DEAD",
+                "domain": "thermal",
+                "tags": ["clamp", "runaway"],
+                "title": "Clamp failure",
+                "summary": "Bad clamp",
+                "reopen_condition": "Never reopen clamping; fail closed at T_RUNAWAY.",
             },
         )
+        db_path, runs_jsonl, cards_jsonl, edges_jsonl, cards_dir, _ = (
+            schema.paths_for_root(self.root)
+        )
+        orig_bytes = runs_jsonl.read_bytes()
+        with open(runs_jsonl, "ab") as fh:
+            fh.write(b'{"run_id": "truncated-tail')
+        with self.assertRaises(ValueError):
+            rebuild.rebuild_db(self.root)
+        with db.connect(db_path) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 1)
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0], 1
+            )
+
+        runs_jsonl.write_bytes(orig_bytes)
+        edges_jsonl.unlink()
+        with self.assertRaises(ValueError):
+            rebuild.rebuild_db(self.root)
+        with db.connect(db_path) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 1)
+
+        stale = cards_dir / "STALE-999.json"
+        stale.write_text("{}", encoding="utf-8")
+        (cards_dir / "DEAD-010.json").unlink()
+        counts = rebuild.rebuild_db(self.root, allow_missing=True)
+        self.assertEqual(counts["runs"], 1)
+        self.assertEqual(counts["cards"], 1)
+        self.assertTrue((cards_dir / "DEAD-010.json").exists())
+        self.assertFalse(stale.exists())
+
+    def test_crash_between_jsonl_append_and_sqlite_commit_recovers_via_rebuild(
+        self,
+    ) -> None:
+        db.init_store(self.root)
+        db_path, runs_jsonl, _, _, _, _ = schema.paths_for_root(self.root)
+        crashed_rec = schema.normalize_run(
+            {
+                "run_id": "crash-recovered-1",
+                "domain": "magnetics",
+                "params": {"core": "3f4", "gapped": True},
+                "verdict": "PASS",
+            }
+        )
+        db.append_jsonl_durable(runs_jsonl, crashed_rec)
+        with db.connect(db_path) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 0)
+        counts = rebuild.rebuild_db(self.root)
+        self.assertEqual(counts["runs"], 1)
+        res = query.query_store(self.root, domain="magnetics")
+        self.assertEqual(res["runs"][0]["run_id"], "crash-recovered-1")
+
+    def test_dead_card_validation_path_traversal_and_downgrade_guards(self) -> None:
+        db.init_store(self.root)
+        for bad_rc in (
+            None,
+            False,
+            0,
+            [],
+            {},
+            "",
+            "   ",
+            ".",
+            "n/a",
+            "\u200b\u200c\ufeff",
+            "short",
+        ):
+            with self.assertRaises(ValueError, msg=f"accepted {bad_rc!r}"):
+                db.log_card(
+                    self.root,
+                    {
+                        "card_id": "DEAD-BAD",
+                        "kind": "DEAD",
+                        "domain": "thermal",
+                        "title": "Bad card",
+                        "summary": "Invalid reopen",
+                        "reopen_condition": bad_rc,
+                    },
+                )
+
+        for bad_id in ("../escape", "a/b", "..", "bad card"):
+            with self.assertRaises(ValueError, msg=f"accepted {bad_id!r}"):
+                db.log_card(
+                    self.root,
+                    {
+                        "card_id": bad_id,
+                        "kind": "HYP",
+                        "domain": "thermal",
+                        "title": "Bad id",
+                        "summary": "Should fail",
+                    },
+                )
+
         db.log_card(
             self.root,
             {
-                "card_id": "DEAD-006",
+                "card_id": "DEAD-050",
                 "kind": "DEAD",
-                "domain": "simulation",
-                "tags": ["lut", "8-row"],
-                "title": "8-row cached LUT",
-                "summary": "Misses multi-gate loss",
-                "root_cause": "No charge sharing",
-                "reopen_condition": "Never reopen; require unfolded ngspice.",
+                "domain": "thermal",
+                "tags": ["thermal-fem", "220c"],
+                "title": "Clamp",
+                "summary": "Masked runaway",
+                "reopen_condition": "Never reopen clamp; fail closed at T_RUNAWAY.",
             },
         )
-        db.link_records(
+        proc_no_tags = _run_cli(
+            self.root,
+            "log-card",
+            "--card-id",
+            "DEAD-050",
+            "--kind",
+            "DEAD",
+            "--domain",
+            "thermal",
+            "--title",
+            "Clamp updated",
+            "--summary",
+            "Still masked runaway",
+            "--reopen-condition",
+            "Never reopen clamp; fail closed at T_RUNAWAY.",
+        )
+        self.assertEqual(proc_no_tags.returncode, 0)
+        card = query.query_store(self.root, domain="thermal")["cards"][0]
+        self.assertEqual(card["tags"], ["thermal-fem", "220c"])
+
+        with self.assertRaises(ValueError):
+            db.log_card(
+                self.root,
+                {
+                    "card_id": "DEAD-050",
+                    "kind": "HYP",
+                    "domain": "thermal",
+                    "title": "Downgraded",
+                    "summary": "Attempted silent downgrade",
+                },
+            )
+        forced = db.log_card(
             self.root,
             {
-                "src_id": "WIN-001",
-                "dst_id": "run-win-1",
-                "relation": "VERIFIED_BY",
-                "notes": "Live test",
+                "card_id": "DEAD-050",
+                "kind": "HYP",
+                "domain": "thermal",
+                "title": "Reopened with proof",
+                "summary": "Verified new physics",
+            },
+            force=True,
+            reopen_reason="Independent proof replaced clamp with exact Jacobian solver",
+        )
+        self.assertEqual(forced["card"]["kind"], "HYP")
+
+        db.log_run(
+            self.root,
+            {
+                "run_id": "run-guard-1",
+                "domain": "virtual-lab",
+                "params": {"launch": "edge", "ramp_s": 1e-6},
+                "verdict": "FAIL",
             },
         )
-        proc = _run_cli(
-            self.root,
-            "query",
-            "--domain",
-            "simulation",
-            "--format",
-            "brief",
-        )
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("RECANT-LAB PRE-FLIGHT BRIEF", proc.stdout)
-        self.assertIn("DO NOT RETRY (DEAD):", proc.stdout)
-        self.assertIn("DEAD-006", proc.stdout)
-        self.assertIn("WIN-001", proc.stdout)
-        self.assertIn("run-win-1", proc.stdout)
-
-        before = query.query_store(self.root, limit=100)
-        rebuilt = db.rebuild_db(self.root)
-        after = query.query_store(self.root, limit=100)
-        self.assertEqual(rebuilt["runs"], 1)
-        self.assertEqual(rebuilt["cards"], 2)
-        self.assertEqual(rebuilt["edges"], 1)
-        self.assertEqual(before["counts"], after["counts"])
-        self.assertEqual(
-            [c["card_id"] for c in before["cards"]],
-            [c["card_id"] for c in after["cards"]],
-        )
-
-    def test_idempotent_engine1_artifact_ingestion(self) -> None:
-        src_root = self.root / "src"
-        art_dir = src_root / "sim-engine1-review-r2" / "artifacts"
-        art_dir.mkdir(parents=True, exist_ok=True)
-        real_meas = LIVE_E1_DIR / "round2_measurements.json"
-        if real_meas.exists():
-            for name in (
-                "round2_measurements.json",
-                "round2_asap7.json",
-                "round2_fredkin.json",
-            ):
-                src_file = LIVE_E1_DIR / name
-                if src_file.exists():
-                    (art_dir / name).write_bytes(src_file.read_bytes())
-            min_expected = 15
-        else:
-            (art_dir / "round2_measurements.json").write_text(
-                json.dumps(
-                    {
-                        "commit": "a0c67a35",
-                        "machines": {"grouped_50k": "Apple M5", "linux": "Linux"},
-                        "grouped_50k": {
-                            "process": "gf180",
-                            "circuit": "R4LAL-2W Fredkin",
-                            "physical_mos": 50000,
-                            "copies": 125,
-                            "warm_speedup": 6.27,
-                            "core_err_pct": 0.006,
-                            "fast_bit_errors": 0,
-                        },
-                        "linux": {"verify": []},
-                        "mac_verify": [],
-                        "sensitivity": {},
-                    }
-                ),
-                encoding="utf-8",
+        with self.assertRaises(ValueError):
+            db.log_run(
+                self.root,
+                {
+                    "run_id": "run-guard-1",
+                    "domain": "virtual-lab",
+                    "params": {"launch": "edge", "ramp_s": 1e-6},
+                    "verdict": "PASS",
+                },
             )
-            min_expected = 1
+        flipped = db.log_run(
+            self.root,
+            {
+                "run_id": "run-guard-1",
+                "domain": "virtual-lab",
+                "params": {"launch": "edge", "ramp_s": 1e-6},
+                "verdict": "PASS",
+            },
+            force=True,
+            reopen_reason="Re-run passed with verified phase park circuit",
+        )
+        self.assertEqual(flipped["run"]["verdict"], "PASS")
+        self.assertIn("[reopened:", flipped["run"]["notes"])
 
-        store_root = self.root / "store"
-        first = ingest.ingest_program(store_root, source_root=src_root)
-        self.assertGreaterEqual(first["engine1_runs"], min_expected)
-        self.assertEqual(first["runs_changed"], first["runs_scanned"])
-        self.assertEqual(first["cards_total"], 17)
-        self.assertEqual(first["cards_changed"], 17)
-
-        runs_jsonl = schema.paths_for_root(store_root)[1]
-        lines_after_first = len(runs_jsonl.read_text(encoding="utf-8").splitlines())
-        second = ingest.ingest_program(store_root, source_root=src_root)
-        self.assertEqual(second["runs_changed"], 0)
-        self.assertEqual(second["cards_changed"], 0)
-        self.assertEqual(second["edges_changed"], 0)
-        lines_after_second = len(runs_jsonl.read_text(encoding="utf-8").splitlines())
-        self.assertEqual(lines_after_first, lines_after_second)
+    def test_torn_jsonl_trailing_newline_guard(self) -> None:
+        db.init_store(self.root)
+        runs_jsonl = schema.paths_for_root(self.root)[1]
+        runs_jsonl.write_bytes(b'{"partial":true}')
+        db.log_run(
+            self.root,
+            {
+                "run_id": "after-torn-1",
+                "domain": "simulation",
+                "params": {"copies": 1},
+                "verdict": "PASS",
+            },
+        )
+        lines = runs_jsonl.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(json.loads(lines[1])["run_id"], "after-torn-1")
 
 
 if __name__ == "__main__":

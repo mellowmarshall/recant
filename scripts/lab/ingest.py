@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import db, ingest_engines, program_cards
+    from scripts.lab import db, ingest_engines, program_cards, schema
 except ImportError:
     import db
     import ingest_engines
     import program_cards
+    import schema
 
 SKIP_JSON_NAMES = frozenset(
     {
@@ -22,6 +24,9 @@ SKIP_JSON_NAMES = frozenset(
         "package.json",
         "tsconfig.json",
     }
+)
+VERDICT_LINE_RE = re.compile(
+    r"^(?:verdict|conclusion|status|decision)\s*:\s*(.+)$", re.IGNORECASE
 )
 
 
@@ -49,31 +54,105 @@ def _infer_pdk(text: str) -> str:
     return ""
 
 
-def _infer_report_verdict(head: str) -> str:
-    upper = head.upper()
-    if "NO-GO" in upper or "FAIL" in upper:
+def _clean_md_line(line: str) -> str:
+    return re.sub(r"[*_`]+", "", line).strip()
+
+
+def infer_report_verdict(text: str) -> str:
+    lines = [_clean_md_line(ln) for ln in text.splitlines()[:45]]
+    has_pass = False
+    has_block = False
+    has_conditional = False
+    for raw in lines:
+        if not raw or raw.startswith("#") or raw.startswith("|") or raw == "---":
+            continue
+        m = VERDICT_LINE_RE.match(raw)
+        target = m.group(1).strip() if m else raw
+        low = target.lower()
+        if re.search(r"(?:^|\.\s+)no-go\b", low) or re.match(r"^block(?:ed)?\b", low):
+            has_block = True
+        if (
+            re.search(r"(?:^|\.\s+)hold\b", low)
+            or "advisory" in low
+            or "do not freeze" in low
+            or "do not claim" in low
+            or "not viable" in low
+        ):
+            has_conditional = True
+        if (
+            re.match(r"^(?:pass|go)\b", low)
+            or "passes official foundry drc" in low
+            or "pass official drc" in low
+        ):
+            has_pass = True
+    if has_block and not has_pass:
         return "BLOCK"
-    if "HOLD" in upper or "ADVISORY" in upper:
+    if has_conditional or (has_block and has_pass):
         return "CONDITIONAL"
-    if "PASS" in upper:
+    if has_pass:
         return "PASS"
-    return "CONDITIONAL"
+    return "INDEXED"
 
 
-def _artifact_verdict(data: Any) -> str:
+def _scan_nested_verdict(obj: Any, depth: int = 0) -> tuple[bool, bool]:
+    if depth > 4:
+        return False, False
+    saw_fail = False
+    saw_pass = False
+    if isinstance(obj, dict):
+        for k in ("passed", "ok", "arith_ok", "all_passed", "verified"):
+            if k in obj and isinstance(obj[k], bool):
+                if obj[k] is False:
+                    saw_fail = True
+                else:
+                    saw_pass = True
+        err = obj.get("error")
+        if isinstance(err, str) and err.strip():
+            saw_fail = True
+        for v in obj.values():
+            if isinstance(v, (dict, list)):
+                nf, np = _scan_nested_verdict(v, depth + 1)
+                saw_fail = saw_fail or nf
+                saw_pass = saw_pass or np
+    elif isinstance(obj, list):
+        for item in obj[:200]:
+            if isinstance(item, (dict, list)):
+                nf, np = _scan_nested_verdict(item, depth + 1)
+                saw_fail = saw_fail or nf
+                saw_pass = saw_pass or np
+    return saw_fail, saw_pass
+
+
+def infer_artifact_verdict(data: Any) -> str:
     if not isinstance(data, dict):
-        return "CONDITIONAL"
-    if data.get("passed") is True or data.get("ok") is True:
-        return "PASS"
-    if data.get("passed") is False or data.get("ok") is False:
+        return "INDEXED"
+    for key in ("verdict", "status"):
+        val = data.get(key)
+        if isinstance(val, str):
+            up = val.strip().upper()
+            if up in ("PASS", "OK", "GO", "VERIFIED"):
+                saw_fail, _ = _scan_nested_verdict(data)
+                return "FAIL" if saw_fail else "PASS"
+            if up in ("FAIL", "FAILED", "ERROR"):
+                return "FAIL"
+            if up in ("BLOCK", "BLOCKED", "NO-GO", "NOGO"):
+                return "BLOCK"
+            if up == "RUNAWAY":
+                return "RUNAWAY"
+            if up in ("CONDITIONAL", "HOLD", "ADVISORY"):
+                return "CONDITIONAL"
+    saw_fail, saw_pass = _scan_nested_verdict(data)
+    if saw_fail:
         return "FAIL"
-    verdict = str(data.get("verdict", "")).upper()
-    if verdict in ("PASS", "FAIL", "BLOCK", "RUNAWAY", "CONDITIONAL"):
-        return verdict
-    return "CONDITIONAL"
+    if saw_pass:
+        return "PASS"
+    return "INDEXED"
 
 
-def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
+def collect_track_and_moonshot_runs(
+    source_root: Path,
+    skipped_json: list[str] | None = None,
+) -> list[dict[str, Any]]:
     runs: list[dict[str, Any]] = []
     host = socket.gethostname()
     entries = sorted(
@@ -81,7 +160,7 @@ def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
     )
     for entry in entries:
         if entry.is_file() and entry.suffix == ".md":
-            head = entry.read_text(encoding="utf-8", errors="replace")[:3000]
+            head = entry.read_text(encoding="utf-8", errors="replace")[:4000]
             title = next(
                 (ln.lstrip("# ").strip() for ln in head.splitlines() if ln.strip()),
                 entry.stem,
@@ -94,9 +173,9 @@ def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
                     "domain": _infer_domain(entry.name),
                     "pdk": _infer_pdk(head),
                     "corner": "",
-                    "params": {"report_file": entry.name},
+                    "params": {"report_name": entry.stem},
                     "metrics": {"bytes": entry.stat().st_size},
-                    "verdict": _infer_report_verdict(head),
+                    "verdict": infer_report_verdict(head),
                     "artifact_paths": [str(entry)],
                     "notes": title[:200],
                 }
@@ -111,7 +190,7 @@ def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
         )
         valid_jsons = [p for p in json_candidates if p.name not in SKIP_JSON_NAMES]
         if report.exists():
-            head = report.read_text(encoding="utf-8", errors="replace")[:3000]
+            head = report.read_text(encoding="utf-8", errors="replace")[:4000]
             title = next(
                 (ln.lstrip("# ").strip() for ln in head.splitlines() if ln.strip()),
                 entry.name,
@@ -129,7 +208,7 @@ def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
                         "json_artifacts": len(valid_jsons),
                         "report_bytes": report.stat().st_size,
                     },
-                    "verdict": _infer_report_verdict(head),
+                    "verdict": infer_report_verdict(head),
                     "artifact_paths": [str(report)],
                     "notes": title[:200],
                 }
@@ -141,6 +220,8 @@ def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
                 with open(jpath, encoding="utf-8") as fh:
                     jdata = json.load(fh)
             except (OSError, json.JSONDecodeError):
+                if skipped_json is not None:
+                    skipped_json.append(str(jpath))
                 continue
             rel = jpath.relative_to(entry).with_suffix("").as_posix()
             runs.append(
@@ -158,7 +239,7 @@ def collect_track_and_moonshot_runs(source_root: Path) -> list[dict[str, Any]]:
                     else "",
                     "params": {"directory": entry.name, "artifact": rel},
                     "metrics": ingest_engines.compact_scalars(jdata),
-                    "verdict": _artifact_verdict(jdata),
+                    "verdict": infer_artifact_verdict(jdata),
                     "artifact_paths": [str(jpath)],
                     "notes": f"Indexed artifact {entry.name}/{rel}.json",
                 }
@@ -181,34 +262,32 @@ def _build_evidence_map(run_ids: set[str]) -> dict[str, list[str]]:
                 "e1-char-fredkin",
             )
         ),
-        "WIN-002": present(("e3-spice-check-suite", "e3-review-r2-island-adder4")),
-        "WIN-003": present(
+        "HYP-002": present(("e3-spice-check-suite", "e3-review-r2-island-adder4")),
+        "HYP-003": present(
             ("report-moonshot2-gf180-shuttle-top", "report-track8-algo-magnetics-dir")
         ),
-        "WIN-004": present(
+        "HYP-004": present(
             (
-                "e4-base-ss",
+                "e4-cal-std-ss",
                 "e4-cal-dir-ss",
                 "e4-cal-dir-tt",
                 "e4-cal-dir-ff",
                 "e4-bulk1uf-edge-100ns-tt",
                 "e4-bulk1uf-edge-300ns-tt",
+                "e4-dir-ss",
             )
         ),
+        "HYP-005": present(("artifact-track1-reversible-discovery-routeb-oracle",)),
         "DEAD-003": present(("report-moonshot1-7nm-3d-cube",)),
         "DEAD-007": present(
             (
                 "e4-bulk1uf-edge-1000ns-tt",
                 "e4-first47nf-edge-1000ns-tt",
+                "e4-edge-1000ns-tt",
                 "e4-bulk1uf-edge-long-tt",
             )
         ),
         "DEAD-008": present(("report-moonshot2-gf180-shuttle-top",)),
-        "HYP-001": [
-            rid
-            for rid in sorted(run_ids)
-            if rid.startswith("artifact-track1-reversible-discovery-")
-        ][:3],
     }
 
 
@@ -217,44 +296,89 @@ def ingest_program(
     *,
     source_root: Path | None = None,
     include_cards: bool = True,
+    overwrite_manual: bool = False,
 ) -> dict[str, Any]:
     src = source_root or data_root
-    db.init_store(data_root)
-    e1_runs, e1_metrics = ingest_engines.collect_engine1_runs(src)
-    e3_runs = ingest_engines.collect_engine3_runs(src)
-    e4_runs = ingest_engines.collect_engine4_runs(src)
-    tm_runs = collect_track_and_moonshot_runs(src)
+    skipped_json: list[str] = []
+    e1_runs, e1_metrics = ingest_engines.collect_engine1_runs(src, skipped_json)
+    e3_runs, e3_metrics = ingest_engines.collect_engine3_runs(src, skipped_json)
+    e4_runs = ingest_engines.collect_engine4_runs(src, skipped_json)
+    tm_runs = collect_track_and_moonshot_runs(src, skipped_json)
     all_runs = e1_runs + e3_runs + e4_runs + tm_runs
 
-    runs_changed = sum(1 for r in all_runs if db.log_run(data_root, r)["changed"])
-    evidence_map = _build_evidence_map({r["run_id"] for r in all_runs})
-
+    preserve = not overwrite_manual
+    runs_changed = 0
+    runs_preserved = 0
     cards_changed = 0
+    cards_preserved = 0
     edges_changed = 0
     total_cards = 0
     total_edges = 0
-    if include_cards:
-        cards, edges = program_cards.build_program_cards(
-            evidence_map, e1_metrics or None
+
+    with db.store_lock(data_root):
+        db.ensure_store_locked(data_root)
+        db_path, runs_jsonl, cards_jsonl, edges_jsonl, _, _ = schema.paths_for_root(
+            data_root
         )
-        total_cards = len(cards)
-        total_edges = len(edges)
-        cards_changed = sum(1 for c in cards if db.log_card(data_root, c)["changed"])
-        edges_changed = sum(
-            1 for e in edges if db.link_records(data_root, e)["changed"]
-        )
+        known_runs = db.jsonl_id_set(runs_jsonl, ("run_id",))
+        known_cards = db.jsonl_id_set(cards_jsonl, ("card_id",))
+        known_edges = db.jsonl_id_set(edges_jsonl, ("src_id", "dst_id", "relation"))
+        with db.connect(db_path) as conn:
+            for r in all_runs:
+                res = db.log_run_locked(
+                    data_root,
+                    conn,
+                    r,
+                    preserve_existing=preserve,
+                    known_jsonl_ids=known_runs,
+                )
+                if res["changed"]:
+                    runs_changed += 1
+                if res.get("preserved"):
+                    runs_preserved += 1
+
+            evidence_map = _build_evidence_map({r["run_id"] for r in all_runs})
+            if include_cards:
+                cards, edges = program_cards.build_program_cards(
+                    evidence_map, {"e1": e1_metrics, "e3": e3_metrics}
+                )
+                total_cards = len(cards)
+                total_edges = len(edges)
+                for c in cards:
+                    res = db.log_card_locked(
+                        data_root,
+                        conn,
+                        c,
+                        preserve_existing=preserve,
+                        known_jsonl_ids=known_cards,
+                    )
+                    if res["changed"]:
+                        cards_changed += 1
+                    if res.get("preserved"):
+                        cards_preserved += 1
+                for e in edges:
+                    res = db.link_records_locked(
+                        data_root, conn, e, known_jsonl_edges=known_edges
+                    )
+                    if res["changed"]:
+                        edges_changed += 1
+            conn.commit()
 
     return {
         "source_root": str(src),
         "data_root": str(data_root),
         "runs_scanned": len(all_runs),
         "runs_changed": runs_changed,
+        "runs_preserved": runs_preserved,
         "engine1_runs": len(e1_runs),
         "engine3_runs": len(e3_runs),
         "engine4_runs": len(e4_runs),
         "track_moonshot_runs": len(tm_runs),
         "cards_total": total_cards,
         "cards_changed": cards_changed,
+        "cards_preserved": cards_preserved,
         "edges_total": total_edges,
         "edges_changed": edges_changed,
+        "skipped_unparseable_json": len(skipped_json),
+        "skipped_json_paths": skipped_json,
     }

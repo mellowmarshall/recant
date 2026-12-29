@@ -138,26 +138,21 @@ def query_store(
     text: str | None = None,
     limit: int = 25,
 ) -> dict[str, Any]:
-    db_path = schema.paths_for_root(root)[0]
-    if not db_path.exists():
-        return {
-            "counts": {"cards": 0, "runs": 0, "edges": 0},
-            "cards": [],
-            "runs": [],
-            "edges": [],
-        }
-    with db.connect(db_path) as conn:
-        card_rows = conn.execute(
-            "SELECT * FROM cards ORDER BY CASE kind WHEN 'DEAD' THEN 0 WHEN 'WIN' THEN 1 ELSE 2 END, card_id"
-        ).fetchall()
-        run_rows = conn.execute(
-            "SELECT * FROM runs "
-            "ORDER BY CASE WHEN engine = 'program-artifact' THEN 1 ELSE 0 END, "
-            "created_at DESC, run_id"
-        ).fetchall()
-        edge_rows = conn.execute(
-            "SELECT * FROM edges ORDER BY src_id, relation, dst_id"
-        ).fetchall()
+    with db.store_lock(root, shared=True):
+        db_path = db.require_initialized_db(root)
+        with db.connect(db_path) as conn:
+            card_rows = conn.execute(
+                "SELECT * FROM cards "
+                "ORDER BY CASE kind WHEN 'DEAD' THEN 0 WHEN 'WIN' THEN 1 ELSE 2 END, card_id"
+            ).fetchall()
+            run_rows = conn.execute(
+                "SELECT * FROM runs "
+                "ORDER BY CASE WHEN engine = 'program-artifact' THEN 1 ELSE 0 END, "
+                "created_at DESC, run_id"
+            ).fetchall()
+            edge_rows = conn.execute(
+                "SELECT * FROM edges ORDER BY src_id, relation, dst_id"
+            ).fetchall()
 
     cards = [
         c
@@ -214,7 +209,11 @@ def format_brief(result: dict[str, Any], filters: dict[str, Any] | None = None) 
     scope = ", ".join(active) if active else "all domains"
     lines = [
         f"RECANT-LAB PRE-FLIGHT BRIEF ({scope})",
-        f"Summary: {counts['dead']} DEAD, {counts['win']} WIN, {counts['hyp']} HYP, {counts['runs']} runs matched ({counts['shown_runs']} shown).",
+        (
+            f"Summary: {counts.get('dead', 0)} DEAD, {counts.get('win', 0)} WIN, "
+            f"{counts.get('hyp', 0)} HYP, {counts.get('runs', 0)} runs matched "
+            f"({counts.get('shown_runs', len(runs))} shown)."
+        ),
     ]
     dead = [c for c in cards if c["kind"] == "DEAD"]
     wins = [c for c in cards if c["kind"] == "WIN"]
@@ -248,7 +247,9 @@ def format_brief(result: dict[str, Any], filters: dict[str, Any] | None = None) 
 
     if runs:
         lines.append("")
-        lines.append(f"MATCHED RUNS (top {len(runs)} of {counts['runs']}):")
+        lines.append(
+            f"MATCHED RUNS (top {len(runs)} of {counts.get('runs', len(runs))}):"
+        )
         for r in runs:
             m_str = _compact_metrics(r["metrics"])
             pdk_corner = "/".join(x for x in (r["pdk"], r["corner"]) if x) or "-"

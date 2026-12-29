@@ -4,17 +4,19 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import db, ingest, query, retry, schema
+    from scripts.lab import db, ingest, query, rebuild, retry, schema
 except ImportError:
     import db
     import ingest
     import query
+    import rebuild
     import retry
     import schema
 
@@ -23,14 +25,16 @@ def _git_meta() -> tuple[str, str]:
     try:
         sha = (
             subprocess.check_output(
-                ["git", "rev-parse", "--short=12", "HEAD"], stderr=subprocess.DEVNULL
+                ["git", "rev-parse", "--short=12", "HEAD"],
+                stderr=subprocess.DEVNULL,
             )
             .decode()
             .strip()
         )
         branch = (
             subprocess.check_output(
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"], stderr=subprocess.DEVNULL
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                stderr=subprocess.DEVNULL,
             )
             .decode()
             .strip()
@@ -88,15 +92,17 @@ def _cmd_log_run(args: argparse.Namespace) -> int:
         payload["artifact_paths"] = list(dict.fromkeys(existing + args.artifact))
     tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
     root = Path(args.root)
+    db.init_store(root)
     warnings = retry.check_retry(
         root,
         domain=str(payload.get("domain", "")),
         params=payload.get("params", payload.get("params_json", {})),
         tags=tags,
-        text=str(payload.get("notes", "")),
         exclude_run_id=str(payload.get("run_id", "")),
     )
-    res = db.log_run(root, payload)
+    res = db.log_run(
+        root, payload, force=args.force, reopen_reason=args.reopen_reason or ""
+    )
     res["warnings"] = warnings
     if warnings["blocked"]:
         sys.stderr.write(
@@ -136,7 +142,12 @@ def _cmd_log_card(args: argparse.Namespace) -> int:
         payload["evidence_ids"] = [
             e.strip() for e in args.evidence.split(",") if e.strip()
         ]
-    res = db.log_card(Path(args.root), payload)
+    res = db.log_card(
+        Path(args.root),
+        payload,
+        force=args.force,
+        reopen_reason=args.reopen_reason or "",
+    )
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0
 
@@ -187,7 +198,6 @@ def _cmd_check_retry(args: argparse.Namespace) -> int:
         domain=args.domain or "",
         params=params,
         tags=tags,
-        text=args.text or "",
     )
     if args.format == "brief":
         print(query.format_retry_brief(res, args.domain or ""))
@@ -202,13 +212,14 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         Path(args.root),
         source_root=src,
         include_cards=not args.skip_cards,
+        overwrite_manual=args.overwrite_manual,
     )
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0
 
 
 def _cmd_rebuild(args: argparse.Namespace) -> int:
-    res = db.rebuild_db(Path(args.root))
+    res = rebuild.rebuild_db(Path(args.root), allow_missing=args.allow_missing)
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0
 
@@ -249,6 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--thread-link")
     p_run.add_argument("--notes")
     p_run.add_argument("--tags", help="Comma-separated tags for dead-end warning check")
+    p_run.add_argument("--force", action="store_true")
+    p_run.add_argument("--reopen-reason", default="")
     p_run.set_defaults(func=_cmd_log_run)
 
     p_card = sub.add_parser(
@@ -268,6 +281,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_card.add_argument("--consensus")
     p_card.add_argument("--validity-bounds")
     p_card.add_argument("--thread-link")
+    p_card.add_argument("--force", action="store_true")
+    p_card.add_argument("--reopen-reason", default="")
     p_card.set_defaults(func=_cmd_log_card)
 
     p_link = sub.add_parser("link", help="Add a typed provenance edge")
@@ -290,13 +305,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_q.set_defaults(func=_cmd_query)
 
     p_chk = sub.add_parser(
-        "check-retry", help="Check whether proposed run hits a failed hash or DEAD card"
+        "check-retry",
+        help="Check whether proposed run hits a failed hash or DEAD card",
     )
     p_chk.add_argument("--domain", default="")
     p_chk.add_argument("--params", help="JSON object of proposed parameters")
     p_chk.add_argument("--params-file", help="Path to JSON file of proposed parameters")
     p_chk.add_argument("--tags", default="", help="Comma-separated tags")
-    p_chk.add_argument("--text", default="")
     p_chk.add_argument("--format", choices=("brief", "json"), default="brief")
     p_chk.add_argument("--strict", action="store_true", help="Exit 2 when blocked")
     p_chk.set_defaults(func=_cmd_check_retry)
@@ -307,11 +322,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ing.add_argument("--source-root", help="Read-only source root (default: --root)")
     p_ing.add_argument("--skip-cards", action="store_true")
+    p_ing.add_argument("--overwrite-manual", action="store_true")
     p_ing.set_defaults(func=_cmd_ingest)
 
     p_reb = sub.add_parser(
         "rebuild", help="Rebuild lab.db from append-only JSONL mirrors"
     )
+    p_reb.add_argument("--allow-missing", action="store_true")
     p_reb.set_defaults(func=_cmd_rebuild)
     return parser
 
@@ -321,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except ValueError as exc:
+    except (ValueError, json.JSONDecodeError, sqlite3.Error, OSError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
 

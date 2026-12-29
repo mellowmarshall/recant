@@ -8,6 +8,10 @@ from typing import Any
 
 MAX_ARTIFACT_JSON_BYTES = 2_000_000
 SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
+LIVE_SPICE_RE = re.compile(
+    r"LIVE_NGSPICE\s+(\S+)\s+\|\s+fwd\s+E_del=\s*([0-9.]+)fJ\s+E_net=\s*([0-9.]+)fJ\s+eta=([0-9.]+)%\s+\|\s+rev\s+E_del=\s*([0-9.]+)fJ\s+E_net=\s*([0-9.]+)fJ\s+eta=([0-9.]+)%"
+)
+E4_SKIP_CASE_KEYS = frozenset({"tag", "options", "coil_json", "coil_id"})
 
 
 def slugify(text: str) -> str:
@@ -56,6 +60,19 @@ def _e1_entry(
         "solve_s",
         "spice_s",
     )
+    param_keys = (
+        "circuit",
+        "physical_mos",
+        "representative_mos",
+        "copies",
+        "baseline",
+        "tank",
+        "orbit_clocks",
+        "steps",
+        "sram_read_ports_per_tile",
+        "asta_cell",
+        "cache",
+    )
     return {
         "run_id": run_id,
         "host": host,
@@ -65,14 +82,7 @@ def _e1_entry(
         "domain": "simulation",
         "pdk": str(entry.get("process", "gf180")),
         "corner": "TT",
-        "params": {
-            "circuit": entry.get("circuit", ""),
-            "physical_mos": entry.get("physical_mos"),
-            "copies": entry.get("copies"),
-            "baseline": entry.get("baseline", ""),
-            "tank": entry.get("tank"),
-            "run_tag": run_id,
-        },
+        "params": {k: entry[k] for k in param_keys if entry.get(k) is not None},
         "metrics": {k: entry[k] for k in metric_keys if entry.get(k) is not None},
         "verdict": "PASS" if bit_err == 0 else "FAIL",
         "artifact_paths": [str(artifact)],
@@ -82,6 +92,7 @@ def _e1_entry(
 
 def collect_engine1_runs(
     source_root: Path,
+    skipped_json: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     art_dir = source_root / "sim-engine1-review-r2" / "artifacts"
     meas_path = art_dir / "round2_measurements.json"
@@ -90,8 +101,14 @@ def collect_engine1_runs(
     if not meas_path.exists():
         return runs, summary
 
-    with open(meas_path, encoding="utf-8") as fh:
-        data = json.load(fh)
+    try:
+        with open(meas_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        if skipped_json is not None:
+            skipped_json.append(str(meas_path))
+        return runs, summary
+
     commit = str(data.get("commit", "a0c67a35"))[:12]
     machines = data.get("machines", {})
     l_host = str(machines.get("linux", socket.gethostname()))
@@ -113,10 +130,10 @@ def collect_engine1_runs(
             )
     if isinstance(data.get("grouped_50k"), dict):
         summary["m5_warm_50k_speedup"] = round(
-            float(data["grouped_50k"].get("warm_speedup", 6.27)), 3
+            float(data["grouped_50k"].get("warm_speedup", 6.267)), 3
         )
         summary["core_err_50k_pct"] = round(
-            float(data["grouped_50k"].get("core_err_pct", 0.006)), 4
+            float(data["grouped_50k"].get("core_err_pct", 0.0064)), 4
         )
 
     for idx, entry in enumerate(data.get("mac_verify", [])):
@@ -131,6 +148,17 @@ def collect_engine1_runs(
                     note=f"Engine 1 M5 verify #{idx} ({entry.get('circuit', '')})",
                 )
             )
+            if (
+                entry.get("physical_mos") == 2304
+                and entry.get("warm_speedup") is not None
+            ):
+                summary["m5_mac_row_warm_speedup"] = round(
+                    float(entry["warm_speedup"]), 3
+                )
+                if entry.get("with_setup_speedup") is not None:
+                    summary["m5_mac_row_cold_speedup"] = round(
+                        float(entry["with_setup_speedup"]), 3
+                    )
 
     linux = data.get("linux", {})
     for key, rid, note in (
@@ -198,8 +226,13 @@ def collect_engine1_runs(
     ):
         cpath = art_dir / fname
         if cpath.exists():
-            with open(cpath, encoding="utf-8") as fh:
-                cdata = json.load(fh)
+            try:
+                with open(cpath, encoding="utf-8") as fh:
+                    cdata = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                if skipped_json is not None:
+                    skipped_json.append(str(cpath))
+                continue
             cells = cdata.get("cells") or []
             cell0 = cells[0] if cells and isinstance(cells[0], dict) else {}
             runs.append(
@@ -216,7 +249,7 @@ def collect_engine1_runs(
                         "waveform": cdata.get("waveform", ""),
                         "f_clk_hz": cdata.get("f_clk_hz"),
                         "vdd_v": cdata.get("vdd_v"),
-                        "file": fname,
+                        "pdk": cdata.get("pdk", ""),
                     },
                     "metrics": compact_scalars(cell0),
                     "verdict": "PASS",
@@ -227,62 +260,100 @@ def collect_engine1_runs(
     return runs, summary
 
 
-def collect_engine3_runs(source_root: Path) -> list[dict[str, Any]]:
+def collect_engine3_runs(
+    source_root: Path,
+    skipped_json: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     runs: list[dict[str, Any]] = []
+    e3_summary: dict[str, Any] = {}
     host = socket.gethostname()
     spice_dir = source_root / "sim-engine3-spice-check"
     if spice_dir.is_dir():
         decks = sorted(p.name for p in spice_dir.glob("*.cir"))
-        runs.append(
-            {
-                "run_id": "e3-spice-check-suite",
-                "host": host,
-                "engine": "engine3-ngspice",
-                "domain": "simulation",
-                "pdk": "gf180",
-                "corner": "TT",
-                "params": {
-                    "suite": "r4lal-2w-real-transistors",
-                    "deck_count": len(decks),
-                },
-                "metrics": {
-                    "local_cir_decks": len(decks),
-                    "truth_tables_passed": 34,
-                    "adder2_fwd_recovery_pct": 91.62,
-                    "adder2_rev_recovery_pct": 90.52,
-                },
-                "verdict": "PASS",
-                "artifact_paths": [str(spice_dir)]
-                + [str(spice_dir / d) for d in decks[:6]],
-                "notes": "Engine 3 GF180 R4LAL-2W live ngspice 45.2 transistor deck suite",
-            }
-        )
+        live_log = spice_dir / "live_test.log"
+        clean_log = spice_dir / "run_clean.log"
+        if decks or live_log.exists() or clean_log.exists():
+            metrics: dict[str, Any] = {"local_cir_decks": len(decks)}
+            artifacts: list[str] = [str(spice_dir / d) for d in decks[:6]]
+            verdict = "INDEXED"
+            if live_log.exists():
+                text = live_log.read_text(encoding="utf-8", errors="replace")
+                artifacts.insert(0, str(live_log))
+                cases: dict[str, tuple[float, float]] = {}
+                for m in LIVE_SPICE_RE.finditer(text):
+                    cases[m.group(1)] = (float(m.group(4)), float(m.group(7)))
+                if cases:
+                    metrics["live_cases_measured"] = len(cases)
+                    if "adder2_3_2" in cases:
+                        metrics["adder2_fwd_recovery_pct"] = cases["adder2_3_2"][0]
+                        metrics["adder2_rev_recovery_pct"] = cases["adder2_3_2"][1]
+                    if "rot_toffoli4" in cases:
+                        metrics["rot_toffoli4_recovery_pct"] = cases["rot_toffoli4"][0]
+                    if "swap_10" in cases:
+                        metrics["swap_10_recovery_pct"] = cases["swap_10"][0]
+                if "test result: ok." in text and "; 0 failed;" in text:
+                    verdict = "PASS"
+                elif "FAILED" in text:
+                    verdict = "FAIL"
+            if clean_log.exists():
+                clean_txt = clean_log.read_text(encoding="utf-8", errors="replace")
+                artifacts.append(str(clean_log))
+                metrics["all_ngspice_clean"] = "ALL_NGSPICE_CLEAN" in clean_txt
+                if verdict == "INDEXED" and metrics["all_ngspice_clean"]:
+                    verdict = "PASS"
+            e3_summary.update(metrics)
+            runs.append(
+                {
+                    "run_id": "e3-spice-check-suite",
+                    "host": host,
+                    "engine": "engine3-ngspice",
+                    "domain": "simulation",
+                    "pdk": "gf180",
+                    "corner": "TT",
+                    "params": {
+                        "suite": "r4lal-2w-real-transistors",
+                        "deck_count": len(decks),
+                    },
+                    "metrics": metrics,
+                    "verdict": verdict,
+                    "artifact_paths": artifacts,
+                    "notes": "Engine 3 GF180 R4LAL-2W live ngspice 45.2 transistor deck suite",
+                }
+            )
     island = source_root / "sim-engine3-review-r2" / "island.json"
     if island.exists():
-        with open(island, encoding="utf-8") as fh:
-            idata = json.load(fh)
-        runs.append(
-            {
-                "run_id": "e3-review-r2-island-adder4",
-                "host": host,
-                "engine": "engine3-asta",
-                "domain": "simulation",
-                "pdk": "gf180",
-                "corner": "TT",
-                "params": {
-                    "name": idata.get("name", "adder4"),
-                    "node": idata.get("node", ""),
-                },
-                "metrics": compact_scalars(idata),
-                "verdict": "PASS" if idata.get("passed") else "FAIL",
-                "artifact_paths": [str(island)],
-                "notes": "Engine 3 ASTA island verification (adder4)",
-            }
-        )
-    return runs
+        try:
+            with open(island, encoding="utf-8") as fh:
+                idata = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            if skipped_json is not None:
+                skipped_json.append(str(island))
+        else:
+            runs.append(
+                {
+                    "run_id": "e3-review-r2-island-adder4",
+                    "host": host,
+                    "engine": "engine3-asta",
+                    "domain": "simulation",
+                    "pdk": "gf180",
+                    "corner": "TT",
+                    "params": {
+                        "name": idata.get("name", "adder4"),
+                        "node": idata.get("node", ""),
+                    },
+                    "metrics": compact_scalars(idata),
+                    "verdict": "PASS" if idata.get("passed") is True else "FAIL",
+                    "artifact_paths": [str(island)],
+                    "notes": "Engine 3 ASTA island verification (adder4)",
+                }
+            )
+    return runs, e3_summary
 
 
-def collect_engine4_runs(source_root: Path) -> list[dict[str, Any]]:
+def collect_engine4_runs(
+    source_root: Path,
+    skipped_json: list[str] | None = None,
+) -> list[dict[str, Any]]:
     runs: list[dict[str, Any]] = []
     host = socket.gethostname()
     runs_dir = source_root / "sim-engine4-virtual-lab" / "runs"
@@ -296,20 +367,37 @@ def collect_engine4_runs(source_root: Path) -> list[dict[str, Any]]:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
         except (OSError, json.JSONDecodeError):
+            if skipped_json is not None:
+                skipped_json.append(str(path))
             continue
-        if not isinstance(data, dict) or "case" not in data:
+        if not isinstance(data, dict) or not isinstance(data.get("case"), dict):
             continue
-        case = data.get("case") if isinstance(data.get("case"), dict) else {}
+        case = data["case"]
         energy = data.get("energy") if isinstance(data.get("energy"), dict) else {}
         logic = data.get("logic") if isinstance(data.get("logic"), dict) else {}
+        phys_params = {
+            k: v
+            for k, v in case.items()
+            if k not in E4_SKIP_CASE_KEYS and v is not None
+        }
+        if rel.parts and rel.parts[0].startswith("invalid_"):
+            phys_params["netlist_variant"] = rel.parts[0]
+        err_msg = str(data.get("error", "")).strip()
         raw_metrics = (
             ("started", data.get("started")),
+            ("launch_pulse", data.get("launch_pulse")),
+            ("cycles_seen", data.get("cycles_seen")),
             ("freq_MHz", data.get("freq_MHz")),
             ("slips", data.get("slips")),
             ("source_battery_fJ", energy.get("source_battery_fJ")),
+            ("ports_core_fJ", energy.get("ports_core_fJ")),
             ("word_errors", logic.get("word_errors")),
             ("bad_rails", logic.get("bad_rails")),
+            ("error", err_msg[:240] if err_msg else None),
         )
+        note = f"Engine 4 Virtual Lab run {rel.as_posix()}"
+        if err_msg:
+            note = f"{note}: {err_msg[:180]}"
         runs.append(
             {
                 "run_id": f"e4-{slugify(rel.as_posix())}",
@@ -318,22 +406,11 @@ def collect_engine4_runs(source_root: Path) -> list[dict[str, Any]]:
                 "domain": "virtual-lab",
                 "pdk": "gf180",
                 "corner": str(case.get("corner", "")),
-                "params": {
-                    "rel_case": rel.as_posix(),
-                    "tag": data.get("tag", rel.name),
-                    "vdd": case.get("vdd"),
-                    "rows": case.get("rows"),
-                    "coil": case.get("coil"),
-                    "ramp_s": case.get("ramp_s"),
-                    "bulk_f": case.get("bulk_f"),
-                    "launch": case.get("launch"),
-                    "park": case.get("park"),
-                    "crossbar": case.get("crossbar"),
-                },
+                "params": phys_params,
                 "metrics": {k: v for k, v in raw_metrics if v is not None},
                 "verdict": "PASS" if data.get("passed") is True else "FAIL",
                 "artifact_paths": [str(path)],
-                "notes": f"Engine 4 Virtual Lab run {rel.as_posix()}",
+                "notes": note,
             }
         )
     return runs

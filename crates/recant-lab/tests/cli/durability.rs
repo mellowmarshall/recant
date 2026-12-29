@@ -1,5 +1,5 @@
 use super::*;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 
@@ -131,7 +131,7 @@ fn sigkill_after_fsync_before_sqlite_commit_recovers_on_read_and_write() {
                 child.wait_with_output().unwrap()
             );
         }
-        let lock = File::open(root.join(".lab.lock")).unwrap();
+        let lock = fs::File::open(root.join(".lab.lock")).unwrap();
         assert!(lock.try_lock().is_err());
         child.kill().unwrap();
         assert_eq!(child.wait().unwrap().signal(), Some(9));

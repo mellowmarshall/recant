@@ -49,17 +49,16 @@ impl Circuit {
             self.initial[4 + k] = self.clock(k, 0.);
             self.initial[12 + k] = self.initial[4 + k];
         }
-        if shifted {
-            self.ids.remove(&self.names[CLAMP]);
-            self.names[CLAMP] = "vclamp".into();
-            self.ids.insert("vclamp".into(), CLAMP);
-            self.initial[CLAMP] = low;
-        }
+        let rail = if shifted { "vclamp" } else { "y0" };
+        self.ids.remove(&self.names[CLAMP]);
+        self.names[CLAMP] = rail.into();
+        self.ids.insert(rail.into(), CLAMP);
+        self.initial[CLAMP] = if shifted { low } else { 0. };
         for m in &mut self.mos {
             let [g, d, s] = m.nodes;
-            if shifted && m.body == 0 && s == 0 && g != 2 {
-                m.nodes[2] = CLAMP;
-                m.body = CLAMP;
+            if g != 2 && m.body == s && matches!(s, 0 | CLAMP) {
+                m.body = if shifted { CLAMP } else { 0 };
+                m.nodes[2] = m.body;
             }
             if g == 2 {
                 self.initial[d] = self.initial[s];

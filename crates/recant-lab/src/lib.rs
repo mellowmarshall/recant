@@ -28,7 +28,7 @@ pub use ingest::ingest;
 pub use normalize::{compute_params_hash, normalize_params};
 pub use query::Filters;
 pub use rebuild::rebuild;
-pub use retry::check_retry;
+pub use retry::{RetryScreen, check_retry};
 
 fn host() -> Result<String> {
     Ok(hostname::get()?.to_string_lossy().into_owned())

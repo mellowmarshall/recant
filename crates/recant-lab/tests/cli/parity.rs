@@ -223,6 +223,7 @@ fn all_public_dead_card_predicates_match_python() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     json_output(original(root).arg("ingest-program"));
+    let screen = recant_lab::RetryScreen::open(&root.join("lab.db")).unwrap();
     for case in [
         json!({"ferrite":"Fair Rite 67","gapped":false}),
         json!({"mesh":"5x5","freq_mhz":250}),
@@ -245,6 +246,42 @@ fn all_public_dead_card_predicates_match_python() {
         let args = ["check-retry", "--params", &s, "--format", "json"];
         let reference = json_output(original(root).args(args));
         assert_eq!(run(root, &args), reference, "{case}");
+        assert_eq!(
+            screen.blocked(&case).unwrap(),
+            reference["blocked"],
+            "{case}"
+        );
         gate(root, &case, reference["blocked"] == true);
     }
+}
+
+#[test]
+fn numeric_card_and_run_metadata_survive_cli_and_rebuild() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let input = root.join("input.json");
+    let path = input.to_str().unwrap();
+    write(
+        &input,
+        r#"{"run_id":"r","domain":"simulation","verdict":"PASS",
+        "host":0,"git_sha":12345678901234567890,"branch":12.5}"#,
+    );
+    let run_row = run(root, &["log-run", "--json", path]);
+    assert_eq!(run_row["run"]["host"], "0");
+    assert_eq!(run_row["run"]["git_sha"], "12345678901234567890");
+    assert_eq!(run_row["run"]["branch"], "12.5");
+    write(
+        &input,
+        r#"{"card_id":"D","kind":"HYP","domain":"simulation",
+        "title":"Clock","summary":"Check clock limits","root_cause":0,
+        "consensus":0.75,"validity_bounds":1e-6,"thread_link":9876}"#,
+    );
+    let card = run(root, &["log-card", "--json", path]);
+    assert_eq!(card["card"]["root_cause"], "0");
+    assert_eq!(card["card"]["consensus"], "0.75");
+    assert_eq!(card["card"]["validity_bounds"], "1e-06");
+    assert_eq!(card["card"]["thread_link"], "9876");
+    let before = run(root, &["query", "--format", "json"]);
+    run(root, &["rebuild"]);
+    assert_eq!(before, run(root, &["query", "--format", "json"]));
 }

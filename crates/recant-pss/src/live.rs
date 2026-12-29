@@ -9,10 +9,10 @@ fn gf180_pss_and_troughs() {
     let tools = env::var_os("RECANT_TOOLS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(include_str!("../../../config/tools-dir").trim()));
-    let root = env::temp_dir().join(format!("recant-pss-{}", std::process::id()));
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
     let spice = tools.join("bin/ngspice");
     assert!(spice.is_file(), "missing ngspice at {}", spice.display());
-    fs::create_dir(&root).unwrap();
     symlink(spice, root.join("ngspice")).unwrap();
     for name in ["design.ngspice", "sm141064.ngspice"] {
         symlink(
@@ -61,9 +61,8 @@ fn gf180_pss_and_troughs() {
             invoke(&[cell, "--trough", "-0.25", "--live", "--intervals", "32"]);
         }
     }
-    discovery_replay(&root);
-    weak_return(&root);
-    fs::remove_dir_all(root).unwrap();
+    discovery_replay(root);
+    weak_return(root);
 }
 
 fn discovery_replay(root: &std::path::Path) {
@@ -105,6 +104,20 @@ fn discovery_replay(root: &std::path::Path) {
         .unwrap();
     let model = fs::read_to_string(ss.with_extension("models")).unwrap();
     assert!(crate::lut::load(&ss, &[model], 48, true, CORNERS[0].name).is_err());
+    let original = fs::read(&ss).unwrap();
+    let mut bad = original.clone();
+    let end = bad.len() - 4;
+    bad[end - 8..end].copy_from_slice(&(-1e-14_f64).to_le_bytes());
+    let checksum = crate::lut::crc32(&bad[..end]);
+    bad[end..].copy_from_slice(&checksum.to_le_bytes());
+    fs::write(&ss, bad).unwrap();
+    let mut retry = Bank::default();
+    let err = retry.bind(root, &mut o.cell, 48).unwrap_err();
+    assert!(err.contains("junction current sign"), "{err}");
+    assert!(retry.tables.iter().all(Vec::is_empty));
+    fs::write(ss, original).unwrap();
+    retry.bind(root, &mut o.cell, 48).unwrap();
+    assert!(retry.tables.iter().all(|t| t.len() == o.cell.models.len()));
 }
 
 fn weak_return(root: &std::path::Path) {

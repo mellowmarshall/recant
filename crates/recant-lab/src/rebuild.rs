@@ -1,19 +1,19 @@
 use crate::normalize::canonical;
 use crate::schema::{SCHEMA, TABLES, Table, card_id, now, record};
-use crate::store::{connect, lock, replay, stage_card};
+use crate::store::{connect, lock, remove_sidecars, replay, stage_card};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, ErrorCode};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 enum Live {
     Missing,
     Corrupt,
-    Counts([i64; 3]),
+    Counts([i64; 3], BTreeSet<String>),
 }
 
 fn live_counts(path: &Path) -> Result<Live> {
@@ -26,15 +26,23 @@ fn live_counts(path: &Path) -> Result<Live> {
     let read = || -> Result<_> {
         let conn = connect(path)?;
         let mut counts = [0; 3];
+        let mut ids = BTreeSet::new();
         for (i, t) in TABLES.into_iter().enumerate() {
-            if conn.table_exists(None, t.name())? {
-                counts[i] = t.count(&conn)?;
+            if !conn.table_exists(None, t.name())? {
+                continue;
+            }
+            counts[i] = t.count(&conn)?;
+            if t == Table::Cards {
+                let mut cards = conn.prepare("SELECT card_id FROM cards")?;
+                for id in cards.query_map([], |row| row.get::<_, String>(0))? {
+                    ids.insert(id?);
+                }
             }
         }
-        Ok(counts)
+        Ok(Live::Counts(counts, ids))
     };
     match read() {
-        Ok(counts) => Ok(Live::Counts(counts)),
+        Ok(live) => Ok(live),
         Err(e)
             if matches!(
                 e.downcast_ref::<rusqlite::Error>()
@@ -48,15 +56,18 @@ fn live_counts(path: &Path) -> Result<Live> {
     }
 }
 
-fn remove_sidecars(root: &Path) -> Result<()> {
-    for name in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
-        match fs::remove_file(root.join(name)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
+fn known_card(live: &Live, path: &Path) -> bool {
+    let Live::Counts(_, ids) = live else {
+        return false;
+    };
+    let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    ids.contains(id)
+        && fs::read(path)
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+            .is_some_and(|card| card["card_id"] == id)
 }
 
 fn card_files(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -122,7 +133,7 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         };
         let count = table.count(&tx)?;
         let name = table.name();
-        if matches!(live, Live::Counts(counts) if counts[i] > count) {
+        if matches!(live, Live::Counts(counts, _) if counts[i] > count) {
             ensure!(
                 allow_shrink,
                 "refusing to shrink {name}, pass --allow-shrink"
@@ -163,8 +174,8 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         })
         .collect();
     ensure!(
-        obsolete.is_empty() || matches!(live, Live::Counts(_)) || (allow_missing && allow_shrink),
-        "refusing to delete standalone cards without a valid database, pass --allow-missing and --allow-shrink"
+        (allow_missing && allow_shrink) || obsolete.iter().all(|path| known_card(&live, path)),
+        "refusing to delete standalone cards absent from the live database, pass --allow-missing and --allow-shrink"
     );
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.close().map_err(|(_, e)| e)?;

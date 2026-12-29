@@ -13,8 +13,8 @@ use std::{path::PathBuf, time::Instant};
 pub struct Discovery {
     #[doc = "Directory containing ngspice 45.2 and the pinned GF180 files."]
     pub workspace: PathBuf,
-    #[doc = "Read-only lab.db with DEAD cards and run history."]
-    pub lab: PathBuf,
+    #[doc = "Read-only database. If omitted, use the workspace lab.db when present."]
+    pub lab: Option<PathBuf>,
     #[doc = "Public cell name or a supported extracted deck kind."]
     pub circuit: String,
     #[doc = "Optional extracted SPICE deck in the simulator's reference format."]
@@ -33,7 +33,7 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     let workspace = PathBuf::from(args.next().ok_or("expected workspace")?);
     let circuit = args.next().ok_or("expected circuit")?;
     let mut job = Discovery {
-        lab: workspace.join("lab.db"),
+        lab: None,
         workspace,
         circuit,
         deck: None,
@@ -48,7 +48,11 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
             .ok_or_else(|| format!("missing value for {key}"))?;
         let number = || value.parse().map_err(|_| format!("bad {key}"));
         match key.as_str() {
-            "--lab" => job.lab = value.into(),
+            "--lab" if job.lab.is_none() => job.lab = Some(value.into()),
+            "--lab-root" if job.lab.is_none() => {
+                job.lab = Some(PathBuf::from(value).join("lab.db"))
+            }
+            "--lab" | "--lab-root" => return Err("specify only one lab database".into()),
             "--deck" => job.deck = Some(value.into()),
             "--budget" => job.budget = number()?,
             "--top" => job.top = number()?,
@@ -156,7 +160,7 @@ pub fn discover(job: &Discovery) -> Result<String> {
     let mut o = prepare(job)?;
     let base = o.cell.clone();
     let weak = base.mos.iter().any(|m| m.weak);
-    let (mut pool, blocked) = search::screen(&job.lab, weak)?;
+    let (mut pool, blocked) = search::screen(job.lab.as_deref(), &o, weak)?;
     if pool.len() < job.budget {
         return Err("budget exceeds eligible domain".into());
     }
@@ -179,7 +183,7 @@ pub fn discover(job: &Discovery) -> Result<String> {
             }),
             Err(err) if design != BASE => {
                 eprintln!("screen rejected {design:?}: {err}");
-                failed.push(design.json());
+                failed.push(design.json().to_string());
             }
             Err(err) => return Err(format!("baseline: {err}")),
         }
@@ -239,3 +243,6 @@ pub fn discover(job: &Discovery) -> Result<String> {
         rejected.join(",")
     ))
 }
+
+#[cfg(test)]
+mod tests;

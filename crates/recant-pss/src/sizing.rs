@@ -79,17 +79,16 @@ impl Design {
         Ok(c)
     }
 
-    pub fn json(self) -> String {
-        format!(
-            r#"{{"pass_nm":{},"keeper_nm":{},"clamp_length_nm":{},"trough_mv":{},"shifted":{},"clamp_mv":{},"a3_a1":{}}}"#,
-            self.pass,
-            self.keeper,
-            self.length,
-            self.trough,
-            self.shifted,
-            if self.shifted { self.trough } else { 0 },
-            f64::from(self.third) / 1000.
-        )
+    pub fn json(self) -> serde_json::Value {
+        serde_json::json!({
+            "pass_nm": self.pass,
+            "keeper_nm": self.keeper,
+            "clamp_length_nm": self.length,
+            "trough_mv": self.trough,
+            "shifted": self.shifted,
+            "clamp_mv": if self.shifted { self.trough } else { 0 },
+            "a3_a1": f64::from(self.third) / 1000.
+        })
     }
 
     pub fn coordinates(self) -> [i16; 6] {

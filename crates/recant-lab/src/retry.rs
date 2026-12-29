@@ -106,6 +106,7 @@ pub struct RetryScreen {
 impl RetryScreen {
     #[doc = "Read failure keys and compile every DEAD rule in one SQLite transaction."]
     pub fn open(path: &Path) -> Result<Self> {
+        crate::store::require_regular_file(path)?;
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(Duration::from_secs(10))?;
         let tx = db.transaction()?;
@@ -113,16 +114,9 @@ impl RetryScreen {
         for table in [Table::Runs, Table::Cards] {
             let offset = table.offset(&tx)?;
             let path = table.mirror(root);
-            let meta = path.metadata().with_context(|| {
-                format!(
-                    "required mirror {} unavailable, run rebuild",
-                    path.display()
-                )
-            })?;
+            let meta = crate::store::require_regular_file(&path)?;
             ensure!(
-                meta.is_file()
-                    && Some(meta.len()) == offset
-                    && (meta.len() > 0 || table.count(&tx)? == 0),
+                Some(meta.len()) == offset && (meta.len() > 0 || table.count(&tx)? == 0),
                 "{} out of sync, run check-retry or rebuild",
                 path.display()
             );

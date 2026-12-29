@@ -280,3 +280,36 @@ fn batch_prevalidation_rejects_late_weakening_before_any_append() {
     assert_eq!(run(root, &["stats"])["cards"], 0);
     offsets(root);
 }
+
+#[test]
+fn virtual_lab_variant_matches_ingest_and_ignores_ordinary_dirs() {
+    for (input, expected) in [
+        ("invalid_pb0/dir_gated200ns_FF.json", Some("invalid_pb0")),
+        (
+            "/tmp/work/sim-engine4-virtual-lab/runs/invalid_pb0/dir_gated200ns_FF.json",
+            Some("invalid_pb0"),
+        ),
+        (
+            "/tmp/work/sim-engine4-virtual-lab/runs/invalid_pb0/sub/case.json",
+            Some("invalid_pb0"),
+        ),
+        (
+            "/tmp/work/invalid_pb0/traces/dir_gated200ns_FF.raw",
+            Some("invalid_pb0"),
+        ),
+        (
+            "/tmp/invalid_outer/sim-engine4-virtual-lab/runs/dir_gated200ns_FF.json",
+            None,
+        ),
+        ("invalid_pb0/../dir_gated200ns_FF.json", None),
+        ("runs/dir_gated200ns_FF.json", None),
+        ("dir_gated200ns_FF.json", None),
+        ("invalid_pb0.json", None),
+    ] {
+        assert_eq!(
+            recant_lab::virtual_lab_variant(Path::new(input)).as_deref(),
+            expected,
+            "{input}"
+        );
+    }
+}

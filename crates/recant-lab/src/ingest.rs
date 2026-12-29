@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub struct Source<'a> {
     pub root: &'a Path,
@@ -79,6 +79,38 @@ pub fn compact(data: &Value) -> Value {
     out
 }
 
+#[doc = "Derive an Engine 4 netlist_variant from an enclosing invalid_* directory component."]
+pub fn virtual_lab_variant(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for comp in path.parent()?.components() {
+        match comp {
+            Component::Normal(s) => {
+                if let Some(name) = s.to_str() {
+                    parts.push(name);
+                }
+            }
+            Component::ParentDir => {
+                parts.pop();
+            }
+            _ => {}
+        }
+    }
+    if let Some(idx) = parts
+        .windows(2)
+        .rposition(|w| w == ["sim-engine4-virtual-lab", "runs"])
+    {
+        return parts
+            .get(idx + 2)
+            .filter(|name| name.starts_with("invalid_"))
+            .map(|&name| name.to_owned());
+    }
+    parts
+        .into_iter()
+        .rev()
+        .find(|name| name.starts_with("invalid_"))
+        .map(str::to_owned)
+}
+
 #[doc = "Extract and normalize Engine 4 virtual-lab parameters identically to program ingest."]
 pub fn virtual_lab_params(case_doc: &Value, variant: Option<&str>) -> Result<Value> {
     let mut case = case_doc.get("case").unwrap_or(case_doc).clone();
@@ -91,7 +123,11 @@ pub fn virtual_lab_params(case_doc: &Value, variant: Option<&str>) -> Result<Val
 
 impl Source<'_> {
     pub fn load(&mut self, path: &Path, limited: bool) -> Result<Option<Value>> {
-        if !path.try_exists()? || (limited && path.metadata()?.len() > 2_000_000) {
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let meta = path.metadata()?;
+        if !meta.is_file() || (limited && meta.len() > 2_000_000) {
             return Ok(None);
         }
         let v = File::open(path)
@@ -114,7 +150,8 @@ impl Source<'_> {
             }
             let rel = path.strip_prefix(&dir)?.with_extension("");
             let name = rel.to_string_lossy();
-            let params = virtual_lab_params(&data, name.split('/').next())?;
+            let variant = virtual_lab_variant(&path);
+            let params = virtual_lab_params(&data, variant.as_deref())?;
             let mut metrics = select(
                 &data,
                 &[

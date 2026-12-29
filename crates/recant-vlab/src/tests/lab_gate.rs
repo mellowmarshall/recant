@@ -94,8 +94,8 @@ fn extract_inputs_matches_ingest_params_and_preserves_deck_fields() {
         "case": inner
     });
 
-    let a = extract_inputs(&flat).unwrap();
-    let b = extract_inputs(&wrapped).unwrap();
+    let a = extract_inputs(&flat, None).unwrap();
+    let b = extract_inputs(&wrapped, None).unwrap();
     assert_eq!(a.domain, "virtual-lab");
     assert_eq!(a.pdk, "gf180");
     assert_eq!(a.corner, "TT");
@@ -120,24 +120,38 @@ fn extract_inputs_matches_ingest_params_and_preserves_deck_fields() {
 
     let mut other_options = flat.clone();
     other_options["options"] = json!("trtol=3");
-    let c = extract_inputs(&other_options).unwrap();
+    let c = extract_inputs(&other_options, None).unwrap();
     assert_ne!(
         recant_lab::compute_params_hash(&a.params).unwrap(),
         recant_lab::compute_params_hash(&c.params).unwrap()
     );
 
+    let inv = extract_inputs(&flat, Some(Path::new("invalid_pb0/dir_gated200ns_FF.json"))).unwrap();
+    let ord = extract_inputs(&flat, Some(Path::new("runs/dir_gated200ns_FF.json"))).unwrap();
+    assert_eq!(inv.params["netlist_variant"], json!("invalid_pb0"));
+    assert!(ord.params.get("netlist_variant").is_none());
+    assert_eq!(
+        inv.params,
+        recant_lab::virtual_lab_params(&flat, Some("invalid_pb0")).unwrap()
+    );
+    assert_eq!(ord.params, a.params);
+    assert_ne!(
+        recant_lab::compute_params_hash(&inv.params).unwrap(),
+        recant_lab::compute_params_hash(&ord.params).unwrap()
+    );
+
     assert!(matches!(
-        extract_inputs(&json!([])),
+        extract_inputs(&json!([]), None),
         Err(LabGateError::InvalidInput(_))
     ));
     assert!(matches!(
-        extract_inputs(&json!({"case": case(), "tags": [123]})),
+        extract_inputs(&json!({"case": case(), "tags": [123]}), None),
         Err(LabGateError::InvalidInput(_))
     ));
     let mut bad_flat = case();
     bad_flat["tags"] = json!(["a"]);
     assert!(matches!(
-        extract_inputs(&bad_flat),
+        extract_inputs(&bad_flat, None),
         Err(LabGateError::InvalidInput(_))
     ));
     let overflow: Value = serde_json::from_str(&format!(
@@ -148,7 +162,7 @@ fn extract_inputs_matches_ingest_params_and_preserves_deck_fields() {
     ))
     .unwrap();
     assert!(matches!(
-        extract_inputs(&overflow),
+        extract_inputs(&overflow, None),
         Err(LabGateError::InvalidInput(_))
     ));
 }
@@ -159,13 +173,13 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
     let nonexistent = parent.path().join("does-not-exist");
     let c = case();
     assert!(matches!(
-        screen(&nonexistent, &c),
+        screen(&nonexistent, &c, None),
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
 
     let dir = TempDir::new("missing-db");
     let root = dir.path();
-    let clear = screen(root, &c).unwrap();
+    let clear = screen(root, &c, None).unwrap();
     assert_eq!(clear["blocked"], false);
     assert_eq!(clear["dead_cards"], json!([]));
     assert_eq!(clear["failed_runs"], json!([]));
@@ -173,9 +187,9 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
     for name in ["lab_runs.jsonl", "lab_cards.jsonl", "lab_edges.jsonl"] {
         let p = root.join(name);
         fs::write(&p, "").unwrap();
-        assert_eq!(screen(root, &c).unwrap()["blocked"], false);
+        assert_eq!(screen(root, &c, None).unwrap()["blocked"], false);
         fs::write(&p, b"{}\n").unwrap();
-        let err = screen(root, &c).unwrap_err();
+        let err = screen(root, &c, None).unwrap_err();
         assert!(
             matches!(err, LabGateError::MissingDbWithMirrors(_))
                 && err.to_string().contains(name)
@@ -185,7 +199,7 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
         fs::remove_file(&p).unwrap();
         fs::create_dir(&p).unwrap();
         assert!(matches!(
-            screen(root, &c),
+            screen(root, &c, None),
             Err(LabGateError::MissingDbWithMirrors(_))
         ));
         fs::remove_dir(&p).unwrap();
@@ -194,7 +208,7 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
     for sidecar in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
         let p = root.join(sidecar);
         fs::write(&p, b"wal-bytes").unwrap();
-        let err = screen(root, &c).unwrap_err();
+        let err = screen(root, &c, None).unwrap_err();
         assert!(
             matches!(err, LabGateError::MissingDbWithMirrors(_))
                 && err.to_string().contains(sidecar)
@@ -202,7 +216,15 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
             "{err}"
         );
         assert!(matches!(
-            log_verdict(root, "r-sidecar", &c, &json!({"passed": true}), false, None),
+            log_verdict(
+                root,
+                "r-sidecar",
+                &c,
+                None,
+                &json!({"passed": true}),
+                false,
+                None
+            ),
             Err(LabGateError::MissingDbWithMirrors(_))
         ));
         fs::remove_file(&p).unwrap();
@@ -210,9 +232,9 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
 
     let cards = root.join("cards");
     fs::create_dir(&cards).unwrap();
-    assert_eq!(screen(root, &c).unwrap()["blocked"], false);
+    assert_eq!(screen(root, &c, None).unwrap()["blocked"], false);
     fs::write(cards.join("DEAD-1.json"), b"{}").unwrap();
-    let err = screen(root, &c).unwrap_err();
+    let err = screen(root, &c, None).unwrap_err();
     assert!(
         matches!(err, LabGateError::MissingDbWithMirrors(_))
             && err.to_string().contains("cards/*.json")
@@ -220,7 +242,15 @@ fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
         "{err}"
     );
     assert!(matches!(
-        log_verdict(root, "r-cards", &c, &json!({"passed": true}), false, None),
+        log_verdict(
+            root,
+            "r-cards",
+            &c,
+            None,
+            &json!({"passed": true}),
+            false,
+            None
+        ),
         Err(LabGateError::MissingDbWithMirrors(_))
     ));
 }
@@ -242,7 +272,7 @@ fn unreadable_mirrors_fail_closed_with_or_without_db() {
         fs::write(&p, "").unwrap();
         fs::set_permissions(&p, Permissions::from_mode(0o000)).unwrap();
         assert!(matches!(
-            screen(root, &c),
+            screen(root, &c, None),
             Err(LabGateError::MissingDbWithMirrors(_))
         ));
         fs::set_permissions(&p, Permissions::from_mode(0o600)).unwrap();
@@ -254,7 +284,7 @@ fn unreadable_mirrors_fail_closed_with_or_without_db() {
     let mirror = db_dir.path().join("lab_runs.jsonl");
     fs::set_permissions(&mirror, Permissions::from_mode(0o000)).unwrap();
     assert!(matches!(
-        screen(db_dir.path(), &c),
+        screen(db_dir.path(), &c, None),
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
     fs::set_permissions(&mirror, Permissions::from_mode(0o600)).unwrap();
@@ -269,7 +299,7 @@ fn corrupt_db_and_missing_mirrors_fail_closed() {
     fs::write(root.join("lab_runs.jsonl"), "").unwrap();
     fs::write(root.join("lab_cards.jsonl"), "").unwrap();
     assert!(matches!(
-        screen(root, &c),
+        screen(root, &c, None),
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
 
@@ -277,7 +307,7 @@ fn corrupt_db_and_missing_mirrors_fail_closed() {
     recant_lab::init(missing_mirror.path()).unwrap();
     fs::remove_file(missing_mirror.path().join("lab_runs.jsonl")).unwrap();
     assert!(matches!(
-        screen(missing_mirror.path(), &c),
+        screen(missing_mirror.path(), &c, None),
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
 }
@@ -301,10 +331,13 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
         "energy": {"residual_pct": 0.01, "residual_bat_pct": 0.01}
     });
 
-    let auto_id = default_run_id(&c, &fail_report).unwrap();
+    let auto_id = default_run_id(&c, &fail_report, None).unwrap();
     assert_eq!(auto_id, "vlab-lab-0123456789ab");
+    let variant_id =
+        default_run_id(&c, &fail_report, Some(Path::new("invalid_pb0/case.json"))).unwrap();
+    assert_eq!(variant_id, "vlab-invalid-pb0-lab-0123456789ab");
 
-    let logged = log_verdict(root, &auto_id, &c, &fail_report, false, None).unwrap();
+    let logged = log_verdict(root, &auto_id, &c, None, &fail_report, false, None).unwrap();
     assert_eq!(logged["run"]["verdict"], "FAIL");
     let metrics: Value =
         serde_json::from_str(logged["run"]["metrics_json"].as_str().unwrap()).unwrap();
@@ -313,12 +346,12 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
     assert_eq!(metrics["window_cycles"], 100);
     assert_eq!(metrics["residual_pct"], 12.5);
 
-    let screened = screen(root, &c).unwrap();
+    let screened = screen(root, &c, None).unwrap();
     assert_eq!(screened["blocked"], true);
     assert_eq!(screened["failed_runs"][0]["run_id"], auto_id);
 
     assert!(matches!(
-        log_verdict(root, "vlab-second", &c, &pass_report, false, None),
+        log_verdict(root, "vlab-second", &c, None, &pass_report, false, None),
         Err(LabGateError::BlockedWrite(_))
     ));
     assert!(matches!(
@@ -326,6 +359,7 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
             root,
             "vlab-second",
             &c,
+            None,
             &pass_report,
             true,
             Some("place\u{200b}holder")
@@ -333,7 +367,7 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
         Err(LabGateError::BlockedWrite(_))
     ));
     assert!(matches!(
-        log_verdict(root, &auto_id, &c, &pass_report, false, None),
+        log_verdict(root, &auto_id, &c, None, &pass_report, false, None),
         Err(LabGateError::BlockedWrite(_))
     ));
     let altered_fail = json!({
@@ -342,7 +376,7 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
         "energy": {"residual_pct": 0.0}
     });
     assert!(matches!(
-        log_verdict(root, &auto_id, &c, &altered_fail, false, None),
+        log_verdict(root, &auto_id, &c, None, &altered_fail, false, None),
         Err(LabGateError::BlockedWrite(_))
     ));
     let queried = recant_lab::query(root, &recant_lab::Filters::default()).unwrap();
@@ -353,6 +387,7 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
         root,
         "vlab-second",
         &c,
+        None,
         &pass_report,
         true,
         Some("Verified new winding loss model across TT FF SS"),
@@ -371,26 +406,119 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
     let mut edge_case = case();
     edge_case["launch"] = json!("edge");
     edge_case["ramp_s"] = json!(2e-6);
-    let dead_screen = screen(root, &edge_case).unwrap();
+    let dead_screen = screen(root, &edge_case, None).unwrap();
     assert_eq!(dead_screen["blocked"], true);
     assert_eq!(dead_screen["dead_cards"][0]["card_id"], "DEAD-EDGE-1");
     assert!(matches!(
-        log_verdict(root, "vlab-edge-1", &edge_case, &pass_report, false, None),
+        log_verdict(
+            root,
+            "vlab-edge-1",
+            &edge_case,
+            None,
+            &pass_report,
+            false,
+            None
+        ),
         Err(LabGateError::BlockedWrite(_))
     ));
 
     let mut vio_case = case();
     vio_case["vio"] = json!(5.5);
-    let vio_screen = screen(root, &vio_case).unwrap();
+    let vio_screen = screen(root, &vio_case, None).unwrap();
     assert_eq!(vio_screen["blocked"], true);
     assert_eq!(vio_screen["dead_cards"][0]["card_id"], "DEAD-VIO-1");
     assert!(matches!(
-        log_verdict(root, "vlab-vio-1", &vio_case, &pass_report, false, None),
+        log_verdict(
+            root,
+            "vlab-vio-1",
+            &vio_case,
+            None,
+            &pass_report,
+            false,
+            None
+        ),
         Err(LabGateError::BlockedWrite(_))
     ));
 
     let tagged_case = json!({"case": case(), "tags": ["edge-launch", "slow-ramp"]});
-    let tag_screen = screen(root, &tagged_case).unwrap();
+    let tag_screen = screen(root, &tagged_case, None).unwrap();
     assert_eq!(tag_screen["blocked"], true);
     assert_eq!(tag_screen["dead_cards"][0]["card_id"], "DEAD-EDGE-1");
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    let c = case();
+    let report = json!({"passed": true});
+    let limit = Duration::from_secs(2);
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+        let dir = TempDir::new("fifo-with-db");
+        let root = dir.path();
+        recant_lab::init(root).unwrap();
+        let mirror = root.join(name);
+        fs::remove_file(&mirror).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&mirror)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let t0 = Instant::now();
+        assert!(matches!(
+            screen(root, &c, None),
+            Err(LabGateError::CorruptOrUnreadableStore(_))
+        ));
+        assert!(t0.elapsed() < limit);
+        assert!(
+            fs::File::open(root.join(".lab.lock"))
+                .unwrap()
+                .try_lock()
+                .is_ok()
+        );
+
+        let t1 = Instant::now();
+        assert!(matches!(
+            log_verdict(root, "r-fifo", &c, None, &report, false, None),
+            Err(LabGateError::CorruptOrUnreadableStore(_))
+        ));
+        assert!(t1.elapsed() < limit);
+        assert!(
+            fs::File::open(root.join(".lab.lock"))
+                .unwrap()
+                .try_lock()
+                .is_ok()
+        );
+
+        let cold = TempDir::new("fifo-no-db");
+        let cold_mirror = cold.path().join(name);
+        assert!(
+            Command::new("mkfifo")
+                .arg(&cold_mirror)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let t2 = Instant::now();
+        assert!(matches!(
+            screen(cold.path(), &c, None),
+            Err(LabGateError::MissingDbWithMirrors(_))
+        ));
+        assert!(matches!(
+            log_verdict(cold.path(), "r-fifo", &c, None, &report, false, None),
+            Err(LabGateError::MissingDbWithMirrors(_))
+        ));
+        assert!(t2.elapsed() < limit);
+        assert!(
+            fs::File::open(cold.path().join(".lab.lock"))
+                .unwrap()
+                .try_lock()
+                .is_ok()
+        );
+    }
 }

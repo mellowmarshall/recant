@@ -11,14 +11,36 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::{NamedTempFile, TempPath};
 
+pub(crate) fn require_regular_file(path: &Path) -> Result<fs::Metadata> {
+    let lmeta = fs::symlink_metadata(path)
+        .with_context(|| format!("required mirror {} missing, run rebuild", path.display()))?;
+    ensure!(
+        lmeta.is_file(),
+        "{} is not a regular file, run rebuild",
+        path.display()
+    );
+    let meta = fs::metadata(path)
+        .with_context(|| format!("required mirror {} missing, run rebuild", path.display()))?;
+    ensure!(
+        meta.is_file(),
+        "{} is not a regular file, run rebuild",
+        path.display()
+    );
+    Ok(meta)
+}
+
 pub fn lock(root: &Path, create: bool) -> Result<File> {
     if create {
         fs::create_dir_all(root)?;
     }
-    let lock = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(root.join(".lab.lock"))?;
+    let path = root.join(".lab.lock");
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => anyhow::bail!("{} is not a regular file", path.display()),
+        Err(e) => return Err(e.into()),
+    }
+    let lock = OpenOptions::new().create(true).append(true).open(&path)?;
     lock.lock()?;
     Ok(lock)
 }
@@ -44,10 +66,15 @@ pub fn remove_sidecars(root: &Path) -> Result<()> {
 fn init(root: &Path) -> Result<()> {
     for table in TABLES {
         let path = table.mirror(root);
-        ensure!(
-            !path.try_exists()? || fs::metadata(path)?.len() == 0,
-            "lab.db missing with populated mirrors, run rebuild"
-        );
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Ok(meta) if meta.is_file() && meta.len() == 0 => {}
+            Ok(meta) if !meta.is_file() => {
+                anyhow::bail!("{} is not a regular file, run rebuild", path.display());
+            }
+            Ok(_) => anyhow::bail!("lab.db missing with populated mirrors, run rebuild"),
+            Err(e) => return Err(e.into()),
+        }
     }
     let db = NamedTempFile::new_in(root)?;
     {
@@ -77,6 +104,7 @@ pub fn replay(
     mut restore_cards: Option<&mut BTreeMap<String, Value>>,
 ) -> Result<usize> {
     let path = table.mirror(root);
+    require_regular_file(&path)?;
     let mut reader = BufReader::new(File::open(&path)?);
     if start > 0 {
         reader.seek(SeekFrom::Start(start - 1))?;
@@ -128,15 +156,14 @@ fn reconcile(root: &Path, conn: &mut Connection) -> Result<()> {
             "missing {} table, run rebuild",
             table.name()
         );
-        let meta = fs::metadata(&path)
-            .with_context(|| format!("required mirror {} missing, run rebuild", path.display()))?;
+        let meta = require_regular_file(&path)?;
         File::open(&path).with_context(|| {
             format!("required mirror {} unreadable, run rebuild", path.display())
         })?;
         let offset = table.offset(&tx)?;
         let start = offset.unwrap_or(0);
         ensure!(
-            meta.is_file() && meta.len() >= start && (meta.len() > 0 || table.count(&tx)? == 0),
+            meta.len() >= start && (meta.len() > 0 || table.count(&tx)? == 0),
             "{} truncated or invalid, run rebuild",
             path.display()
         );
@@ -208,7 +235,11 @@ fn check_clean_cold_root(root: &Path) -> Result<()> {
         let path = table.mirror(root);
         match path.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Ok(meta) if meta.is_file() && meta.len() == 0 && File::open(&path).is_ok() => {}
+            Ok(meta)
+                if meta.is_file()
+                    && meta.len() == 0
+                    && fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0)
+                    && File::open(&path).is_ok() => {}
             _ => anyhow::bail!(
                 "lab.db missing with populated or unreadable {}, run recant-lab rebuild",
                 path.display()
@@ -254,16 +285,30 @@ impl<'a> Store<'a> {
 
     fn open_inner(root: &'a Path, create: bool, strict: bool) -> Result<Self> {
         let db = root.join("lab.db");
-        ensure!(
-            create || db.try_exists()?,
-            "lab.db missing, run init or rebuild"
-        );
-        let lock = lock(root, create)?;
-        if create && !db.try_exists()? {
-            if strict {
-                check_clean_cold_root(root)?;
+        match fs::symlink_metadata(&db) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                ensure!(create, "lab.db missing, run init or rebuild");
             }
-            init(root)?;
+            Ok(meta) if !meta.is_file() => {
+                anyhow::bail!("{} is not a regular file, run rebuild", db.display());
+            }
+            Ok(_) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let lock = lock(root, create)?;
+        match fs::symlink_metadata(&db) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                ensure!(create, "lab.db missing, run init or rebuild");
+                if strict {
+                    check_clean_cold_root(root)?;
+                }
+                init(root)?;
+            }
+            Ok(meta) if !meta.is_file() => {
+                anyhow::bail!("{} is not a regular file, run rebuild", db.display());
+            }
+            Ok(_) => {}
+            Err(e) => return Err(e.into()),
         }
         let mut conn = connect(&db)?;
         if !conn.table_exists(None, "store_meta")? {
@@ -337,11 +382,9 @@ impl<'a> Store<'a> {
             let mut file = None;
             for change in changes.iter().filter(|c| c.table == table && c.changed) {
                 if file.is_none() {
-                    file = Some(
-                        OpenOptions::new()
-                            .append(true)
-                            .open(table.mirror(self.root))?,
-                    );
+                    let mirror = table.mirror(self.root);
+                    require_regular_file(&mirror)?;
+                    file = Some(OpenOptions::new().append(true).open(&mirror)?);
                 }
                 writeln!(file.as_mut().unwrap(), "{}", canonical(&change.row)?)?;
             }

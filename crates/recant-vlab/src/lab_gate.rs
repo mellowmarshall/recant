@@ -1,6 +1,7 @@
 use crate::case::Case;
 use recant_lab::{
     check_retry, compute_params_hash, log_run_strict, validate_reopen_reason, virtual_lab_params,
+    virtual_lab_variant,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt, fs, fs::File, io::ErrorKind, path::Path};
@@ -94,7 +95,7 @@ fn parse_tags(doc: &Value) -> GateResult<Vec<String>> {
 }
 
 #[doc = "Extract deterministic domain, PDK, corner, canonical Engine 4 params, and tags from a case JSON."]
-pub fn extract_inputs(case_json: &Value) -> GateResult<ScreenInputs> {
+pub fn extract_inputs(case_json: &Value, case_path: Option<&Path>) -> GateResult<ScreenInputs> {
     if !case_json.is_object() {
         return Err(InvalidInput("expected case object".into()));
     }
@@ -111,7 +112,9 @@ pub fn extract_inputs(case_json: &Value) -> GateResult<ScreenInputs> {
     } else {
         ("virtual-lab".into(), "gf180".into(), vec![])
     };
-    let params = virtual_lab_params(case_json, None).map_err(|e| InvalidInput(format!("{e:#}")))?;
+    let variant = case_path.and_then(virtual_lab_variant);
+    let params = virtual_lab_params(case_json, variant.as_deref())
+        .map_err(|e| InvalidInput(format!("{e:#}")))?;
     Ok(ScreenInputs {
         domain,
         pdk,
@@ -127,7 +130,11 @@ fn check_missing_mirrors(root: &Path) -> GateResult<()> {
         let p = root.join(name);
         match p.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Ok(m) if m.is_file() && m.len() == 0 && File::open(&p).is_ok() => {}
+            Ok(m)
+                if m.is_file()
+                    && m.len() == 0
+                    && fs::metadata(&p).is_ok_and(|fm| fm.is_file() && fm.len() == 0)
+                    && File::open(&p).is_ok() => {}
             _ => return Err(missing(&format!("{name} is populated or unreadable"))),
         }
     }
@@ -155,8 +162,8 @@ fn check_missing_mirrors(root: &Path) -> GateResult<()> {
 }
 
 #[doc = "Screen a virtual-lab case JSON in-process against an existing recant-lab root directory."]
-pub fn screen(root: &Path, case_json: &Value) -> GateResult<Value> {
-    let inputs = extract_inputs(case_json)?;
+pub fn screen(root: &Path, case_json: &Value, case_path: Option<&Path>) -> GateResult<Value> {
+    let inputs = extract_inputs(case_json, case_path)?;
     let fail = |e: String| CorruptOrUnreadableStore(format!("lab screening failed: {e}"));
     match root.symlink_metadata() {
         Err(e) => return Err(fail(format!("{}: {e}", root.display()))),
@@ -174,30 +181,45 @@ pub fn screen(root: &Path, case_json: &Value) -> GateResult<Value> {
             Ok(json!({"blocked":false,"params_hash":h,"dead_cards":[],"failed_runs":[]}))
         }
         Err(e) => Err(fail(format!("{}: {e}", db.display()))),
+        Ok(m) if !m.is_file() => Err(fail(format!("{} is not a regular file", db.display()))),
         Ok(_) => check_retry(root, &inputs.domain, &inputs.params, &inputs.tags)
             .map_err(|e| fail(format!("{e:#}"))),
     }
 }
 
-#[doc = "Derive a deterministic run_id from a case JSON and measured report."]
-pub fn default_run_id(case_json: &Value, report_json: &Value) -> GateResult<String> {
-    let inputs = extract_inputs(case_json)?;
-    let lower = inputs.tag.to_lowercase();
-    let tag: Vec<_> = lower
+fn slug(raw: &str, fallback: &str) -> String {
+    let lower = raw.to_lowercase();
+    let parts: Vec<_> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect();
-    let prefix = if tag.is_empty() {
-        "case".into()
+    if parts.is_empty() {
+        fallback.into()
     } else {
-        tag.join("-")
-    };
+        parts.join("-")
+    }
+}
+
+#[doc = "Derive a deterministic run_id from a case JSON and measured report."]
+pub fn default_run_id(
+    case_json: &Value,
+    report_json: &Value,
+    case_path: Option<&Path>,
+) -> GateResult<String> {
+    let inputs = extract_inputs(case_json, case_path)?;
+    let prefix = slug(&inputs.tag, "case");
     let hash = match report_json["settings_sha256"].as_str() {
         Some(s) if s.len() >= 12 && s.bytes().all(|b| b.is_ascii_hexdigit()) => s[..12].into(),
         _ => compute_params_hash(&inputs.params).map_err(|e| InvalidInput(format!("{e:#}")))?[..12]
             .to_owned(),
     };
-    Ok(format!("vlab-{prefix}-{hash}"))
+    match case_path.and_then(virtual_lab_variant) {
+        Some(variant) => {
+            let v = slug(&variant, "variant");
+            Ok(format!("vlab-{v}-{prefix}-{hash}"))
+        }
+        None => Ok(format!("vlab-{prefix}-{hash}")),
+    }
 }
 
 fn extract_metrics(report: &Value, passed: bool) -> Value {
@@ -227,6 +249,7 @@ pub fn log_verdict(
     root: &Path,
     run_id: &str,
     case_json: &Value,
+    case_path: Option<&Path>,
     report_json: &Value,
     force: bool,
     reopen_reason: Option<&str>,
@@ -246,7 +269,7 @@ pub fn log_verdict(
         (false, Some(_)) => return Err(InvalidInput("reopen_reason requires force=true".into())),
         (false, None) => None,
     };
-    let inputs = extract_inputs(case_json)?;
+    let inputs = extract_inputs(case_json, case_path)?;
     let verdict = if passed { "PASS" } else { "FAIL" };
     let notes = format!("recant-vlab {} ({verdict})", inputs.tag);
     let raw = json!({

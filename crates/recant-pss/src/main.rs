@@ -32,7 +32,13 @@ recant-pss discover WORKSPACE fredkin|xor|weak|external [--deck FILE]
   Use 0, vdd, ld, ldb, s0..s3 as ports. NMOS bodies go to 0, PMOS to vdd.
   Reports TT 27 C, SS -40 C and FF 125 C. Also verifies each rail/waveform class leader.
   Uses pass widths 280 to 700 nm, keeper widths 280 to 420 nm, weak clamp lengths
-  600 to 1500 nm, troughs -250 to 0 mV and signed third harmonic up to 25%."
+  600 to 1500 nm, troughs -250 to 0 mV and signed third harmonic up to 25%.
+
+recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
+  Run from a GF180 discovery workspace with 48-interval Fredkin tables.
+  The default is 10 MHz and both planes. The CMOS reference spans 1 to 100 MHz.
+  Use 1 MHz with --plane keepout for the certified wound coils.
+  Uses the local lab.db when present. An explicit DIR must contain lab.db."
         );
         return std::process::ExitCode::SUCCESS;
     }

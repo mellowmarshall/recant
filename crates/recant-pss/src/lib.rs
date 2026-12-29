@@ -1,6 +1,8 @@
 #![doc = "Four-phase periodic steady-state simulator."]
 mod bdf2;
 mod circuit;
+#[doc = "Couple a driven GF180 Fredkin orbit to physical four-phase resonators."]
+pub mod codesign;
 mod corners;
 mod deck;
 mod discover;
@@ -233,13 +235,17 @@ fn run(opts: Run) -> Result<shooting::Orbit> {
 }
 
 #[doc = "Run a simulation with the supplied command arguments, excluding the program name."]
-pub fn simulate(args: impl Iterator<Item = String>) -> std::result::Result<(), String> {
-    let mut args = args.peekable();
-    if args.peek().is_some_and(|s| s == "discover") {
-        args.next();
-        println!("{}", discover::cli(args)?);
-    } else {
-        run(parse(args)?)?;
+pub fn simulate(mut args: impl Iterator<Item = String>) -> std::result::Result<(), String> {
+    let first = args.next().ok_or("expected workspace")?;
+    let mut rest = args.peekable();
+    match first.as_str() {
+        "discover" => println!("{}", discover::cli(rest)?),
+        "codesign" if rest.peek().is_none_or(|s| s.starts_with("--")) => {
+            println!("{}", codesign::cli(rest)?);
+        }
+        _ => {
+            run(parse(std::iter::once(first).chain(rest))?)?;
+        }
     }
     Ok(())
 }

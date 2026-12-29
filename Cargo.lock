@@ -557,6 +557,7 @@ dependencies = [
 name = "recant-pss"
 version = "0.1.0"
 dependencies = [
+ "recant-em3d",
  "recant-lab",
  "recant-netlist",
  "serde_json",

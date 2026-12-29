@@ -53,7 +53,7 @@ pub fn bits(c: &Circuit, trace: &[Vec<f64>]) -> Result<usize> {
     Ok(c.bits.len() * c.orbit)
 }
 
-fn fundamental(v: &[Vec<f64>], i: usize, orbit: usize) -> (f64, f64) {
+pub(crate) fn fundamental(v: &[Vec<f64>], i: usize, orbit: usize) -> (f64, f64) {
     let n = v.len() as f64;
     let mut a = 0.;
     let mut b = 0.;

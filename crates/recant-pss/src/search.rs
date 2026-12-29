@@ -36,12 +36,17 @@ impl Trial {
     }
 }
 
-fn blocked(lab: &RetryScreen, design: Design, run: &crate::Run) -> Result<bool> {
+pub(crate) fn blocked(
+    lab: &RetryScreen,
+    design: Design,
+    kind: &str,
+    cell: &crate::Circuit,
+) -> Result<bool> {
     let mut params = design.json();
     params["pdk"] = "gf180".into();
-    params["circuit"] = run.kind.as_str().into();
-    params["vdd_v"] = run.cell.vdd.into();
-    params["f_clk_hz"] = run.cell.hz.into();
+    params["circuit"] = kind.into();
+    params["vdd_v"] = cell.vdd.into();
+    params["f_clk_hz"] = cell.hz.into();
     for corner in crate::corners::CORNERS {
         params["corner"] = corner.name.into();
         params["temp_c"] = corner.temp.into();
@@ -73,16 +78,21 @@ fn missing_lab_notice(root: &Path) -> Result<&'static str> {
     Ok("No workspace lab.db found. Discovery will skip lab retry screening.")
 }
 
-pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<Design>, usize)> {
-    let default = run.root.join("lab.db");
+pub(crate) fn retry_screen(db: Option<&Path>, root: &Path) -> Result<Option<RetryScreen>> {
+    let default = root.join("lab.db");
     let path = db.unwrap_or(&default);
     let lab = match path.symlink_metadata() {
         Err(e) if db.is_none() && e.kind() == ErrorKind::NotFound => {
-            eprintln!("{}", missing_lab_notice(&run.root)?);
+            eprintln!("{}", missing_lab_notice(root)?);
             None
         }
         _ => Some(RetryScreen::open(path).map_err(|e| format!("lab screening failed: {e:#}"))?),
     };
+    Ok(lab)
+}
+
+pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<Design>, usize)> {
+    let lab = retry_screen(db, &run.root)?;
     let choices = sizing::domain(weak);
     let count = choices.len();
     let mut allowed = Vec::with_capacity(count);
@@ -91,7 +101,7 @@ pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<De
             continue;
         }
         if let Some(lab) = &lab
-            && blocked(lab, design, run)?
+            && blocked(lab, design, &run.kind, &run.cell)?
         {
             if design == BASE {
                 return Err("lab screening blocked baseline".into());

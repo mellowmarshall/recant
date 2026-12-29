@@ -75,3 +75,6 @@ opt-level = 3
 
 [profile.dev.package.recant-pss]
 opt-level = 3
+
+[profile.dev.package.recant-em3d]
+opt-level = 3

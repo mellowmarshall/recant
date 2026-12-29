@@ -1,0 +1,21 @@
+[package]
+name = "recant-em3d"
+description = "Magnetic, electrostatic and electrothermal resonator analysis"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+opt-in = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true

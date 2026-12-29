@@ -51,6 +51,11 @@ impl ReferencePlane {
             return Ok(Loading::default());
         };
         let (resistance, recession) = surface(thickness_m, f, temp)?;
+        let omega_mu = TAU * f * MU0;
+        let impedance = resistance.hypot(omega_mu * recession);
+        if !(0.0..=0.15).contains(&(impedance / (omega_mu * height_m))) {
+            return Err("reference plane outside strong-screening Leontovich regime");
+        }
         let field = Field { rings, currents };
         let image_h = field.image(height_m + recession);
         let loss_ohm = resistance * field.integral(height_m)?;

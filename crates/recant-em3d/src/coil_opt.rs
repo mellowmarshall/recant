@@ -174,9 +174,16 @@ pub fn evaluate(d: Geometry, f: f64) -> Result<Performance> {
 }
 
 #[doc = "Evaluate magnetic plane loading with the same electric and thermal stack as evaluate."]
+#[doc = "Measure height from the lowest winding centreline to the plane surface."]
+#[doc = "The plane uses the isolated strip or wire currents at each temperature. Holding these"]
+#[doc = "currents fixed can underestimate Q by about 8–14% at 10–100 MHz. The estimated"]
+#[doc = "difference for the qualified 500 MHz package spiral was below 0.3%."]
 pub fn evaluate_with_plane(d: Geometry, f: f64, plane: ReferencePlane) -> Result<Performance> {
     match plane {
         ReferencePlane::KeepOut => evaluate(d, f),
+        ReferencePlane::SolidCopper { .. } if d.family == Chip => {
+            Err("chip geometry already includes a substrate and shield")
+        }
         ReferencePlane::SolidCopper { .. } => solve(d, f, 2, plane),
     }
 }

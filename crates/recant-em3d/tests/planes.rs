@@ -44,6 +44,27 @@ fn reject_overlapping_nonfinite_and_out_of_range_planes() {
 }
 
 #[test]
+fn chip_rejects_a_second_shield() {
+    let d = Geometry {
+        family: Family::Chip,
+        radius_m: 600e-6,
+        width_m: 50e-6,
+        thickness_m: 5e-6,
+        pitch_m: 75e-6,
+        turns: 2,
+    };
+    let plane = SolidCopper {
+        height_m: 250e-6,
+        thickness_m: 35e-6,
+    };
+    assert!(evaluate_with_plane(d, 500e6, KeepOut).is_ok());
+    assert_eq!(
+        evaluate_with_plane(d, 500e6, plane).unwrap_err(),
+        "chip geometry already includes a substrate and shield"
+    );
+}
+
+#[test]
 fn qualified_spirals_match_cli_and_obey_height_limits() {
     let output = Command::new(env!("CARGO_BIN_EXE_recant-em3d"))
         .arg("qualify-planes")

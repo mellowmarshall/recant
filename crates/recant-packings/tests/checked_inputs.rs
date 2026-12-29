@@ -1,7 +1,7 @@
 #![doc = "Exercise public composition, proof and optical error paths."]
 use recant_packings::{
-    Dyadic, PackingError, Receiver, Tap, compose, power, prove, quantize, samples, schoolbook,
-    simulate, synthesize,
+    Dyadic, PackingError, Receiver, Tap, analytical_l1_noise_factor, compose, field, power, prove,
+    quantize, samples, schoolbook, simulate, synthesize,
 };
 
 #[test]
@@ -51,6 +51,78 @@ fn composition_rejects_bad_wires_and_unrepresentable_taps() {
     tile.u.outputs[0] = Tap::new(0, 1 << 64);
     assert!(compose(&tile, &tile).is_err());
     assert!(synthesize(&[vec![i128::MIN, 1]], 1).is_err());
+}
+
+#[test]
+fn analytical_noise_checks_denominators_and_decoder_columns() {
+    let mut tile = schoolbook(2);
+    assert_eq!(analytical_l1_noise_factor(&tile), Ok(8.));
+    for d in [0, 3] {
+        tile.w.denominator = d;
+        assert!(matches!(
+            analytical_l1_noise_factor(&tile),
+            Err(PackingError::Invalid(_))
+        ));
+    }
+    tile.w.denominator = 1;
+    tile.w.outputs[0] = Tap::unit(tile.w.inputs + tile.w.gates.len());
+    assert!(analytical_l1_noise_factor(&tile).is_err());
+    tile.w.inputs += 1;
+    tile.w.outputs[0] = Tap::unit(tile.rank());
+    assert!(matches!(
+        analytical_l1_noise_factor(&tile),
+        Err(PackingError::Invalid(_))
+    ));
+}
+
+#[test]
+fn simulate_rejects_nonphysical_receiver_and_noise() {
+    let tile = schoolbook(2);
+    let (a, b, target) = samples(2, 1, 314159).unwrap().pop().unwrap();
+    let cases = [(quantize(&a, 8).unwrap(), quantize(&b, 8).unwrap())];
+    let targets = [target];
+    let run = |r: Receiver, sigma| simulate(&tile, &cases, &targets, 8, sigma, 314160, &r);
+    let r = Receiver::default();
+    for bad in [-1., 0.] {
+        for invalid in [
+            Receiver {
+                watts_per_arm: bad,
+                ..r
+            },
+            Receiver {
+                bandwidth_hz: bad,
+                ..r
+            },
+            Receiver {
+                responsivity_a_w: bad,
+                ..r
+            },
+            Receiver { charge_c: bad, ..r },
+        ] {
+            assert!(matches!(run(invalid, 0.01), Err(PackingError::Invalid(_))));
+        }
+    }
+    for invalid in [
+        Receiver {
+            extinction_db: -1.,
+            ..r
+        },
+        Receiver { dark_a: -1e-9, ..r },
+        Receiver {
+            tia_a_per_sqrt_hz: -1e-12,
+            ..r
+        },
+    ] {
+        assert!(matches!(run(invalid, 0.01), Err(PackingError::Invalid(_))));
+    }
+    assert!(run(r, -0.01).is_err());
+    assert!(field(0., 0., 0., -0.1).is_err());
+    let ideal = Receiver {
+        dark_a: 0.,
+        tia_a_per_sqrt_hz: 0.,
+        ..r
+    };
+    assert!(run(ideal, 0.).is_ok());
 }
 
 #[test]

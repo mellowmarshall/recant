@@ -46,10 +46,10 @@ fn maxwell_at_half_parameter_and_skin_limits() {
         1e-12,
     );
     let thin = 0.01 * delta;
-    let sheet = load(r, thin, 100e6, 25.);
+    let sheet = load(2. * r, thin, 100e6, 25.);
     relative(
         sheet.loss_ohm,
-        SINGLE.integral(r).unwrap() / (sigma(25.) * thin),
+        SINGLE.integral(2. * r).unwrap() / (sigma(25.) * thin),
         1e-8,
     );
     relative(surface(thin, 100e6, 25.).unwrap().1, thin / 3., 1e-8);
@@ -61,6 +61,36 @@ fn maxwell_at_half_parameter_and_skin_limits() {
     }
     let far = |h| load(h, 35e-6, 500e6, 25.).loss_ohm;
     relative(far(0.125) / far(0.25), 16., 0.001);
+}
+
+#[test]
+fn screening_limit_uses_complex_impedance_at_winding_temperature() {
+    let f = 10e6;
+    let limit = skin_depth(f, 25.).unwrap() / (0.15 * 2_f64.sqrt());
+    let test = |height_m, thickness_m, f, temp| {
+        ReferencePlane::SolidCopper {
+            height_m,
+            thickness_m,
+        }
+        .loading(SINGLE.rings, SINGLE.currents, f, temp)
+        .map(|_| ())
+    };
+    let rejected = Err("reference plane outside strong-screening Leontovich regime");
+    assert_eq!(test(limit * 1.000001, 500e-6, f, 25.), Ok(()));
+    assert_eq!(test(limit * 0.999999, 500e-6, f, 25.), rejected);
+    assert_eq!(test(limit * 1.000001, 500e-6, f, 85.), rejected);
+    assert_eq!(
+        test(
+            RING.radius,
+            0.01 * skin_depth(100e6, 25.).unwrap(),
+            100e6,
+            25.
+        ),
+        rejected
+    );
+    for (thickness, freq) in [(10e-9, f), (1e-6, f), (35e-6, 500e3)] {
+        assert_eq!(test(250e-6, thickness, freq, 25.), rejected);
+    }
 }
 
 #[test]

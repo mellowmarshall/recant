@@ -128,6 +128,9 @@ pub fn field(value: f64, phase: f64, gain: f64, leakage: f64) -> Result<Complex6
     if !phase.is_finite() || !gain.is_finite() || !leakage.is_finite() {
         return Err("non-finite optical field parameter".to_string());
     }
+    if leakage < 0.0 {
+        return Err("negative optical leakage".to_string());
+    }
     let sin_theta = (1.0 - value * value).max(0.0).sqrt();
     let (sin_p, cos_p) = phase.sin_cos();
     let cos_angle = value * cos_p - sin_theta * sin_p;
@@ -232,21 +235,26 @@ pub fn simulate(
     validate_trials(cases.len())?;
     tile.validate()?;
     let leakage = receiver.leakage();
-    if ![
-        sigma,
-        leakage,
-        receiver.extinction_db,
+    let positive = [
         receiver.watts_per_arm,
         receiver.bandwidth_hz,
         receiver.responsivity_a_w,
+        receiver.charge_c,
+    ];
+    let nonnegative = [
+        sigma,
+        leakage,
+        receiver.extinction_db,
         receiver.dark_a,
         receiver.tia_a_per_sqrt_hz,
-        receiver.charge_c,
-    ]
-    .into_iter()
-    .all(f64::is_finite)
-    {
+    ];
+    if !positive.into_iter().chain(nonnegative).all(f64::is_finite) {
         return Err(PackingError::NonFinite("receiver or noise parameter"));
+    }
+    if positive.iter().any(|&x| x <= 0.) || nonnegative.iter().any(|&x| x < 0.) {
+        return Err(PackingError::Invalid(
+            "nonphysical receiver or noise parameter".into(),
+        ));
     }
     let lanes = lanes::encode(tile)?;
     let w: Vec<Vec<(usize, f64)>> = tile
@@ -387,7 +395,8 @@ pub fn noise_metrics(
 }
 
 /// Analytical Frobenius-weighted receiver noise amplification factor `sum_r ||W_{:,r}||_2^2 * (||U_r||_1 * ||V_r||_1)^2`.
-pub fn analytical_l1_noise_factor(tile: &Tile) -> Result<f64, String> {
+pub fn analytical_l1_noise_factor(tile: &Tile) -> Result<f64, PackingError> {
+    tile.validate()?;
     let u = tile.u.checked_rows()?;
     let v = tile.v.checked_rows()?;
     let w = tile.w.checked_rows()?;
@@ -396,7 +405,7 @@ pub fn analytical_l1_noise_factor(tile: &Tile) -> Result<f64, String> {
         .denominator
         .checked_mul(tile.v.denominator)
         .and_then(|d| d.checked_mul(tile.w.denominator))
-        .ok_or("denominator product overflow")? as f64;
+        .ok_or(PackingError::DenominatorOverflow)? as f64;
     let inv_div2 = 1.0 / (divisor * divisor);
     let mut w_col_sq = vec![0.0f64; tile.rank()];
     for row in &w {

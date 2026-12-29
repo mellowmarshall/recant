@@ -1,0 +1,6 @@
+name = "reversible_discovery"
+version = "0.1.0"
+defaultTargets = ["Reversible"]
+
+[[lean_lib]]
+name = "Reversible"

@@ -41,13 +41,13 @@ impl AdiabaticCharacterizer for AnalyticalCharacterizer {
         let fets = kind.transistor_count() as f64;
         let stack_factor = match kind {
             R4lalCellKind::Buf | R4lalCellKind::Inv | R4lalCellKind::Swap => 1.00,
-            R4lalCellKind::Cnot | R4lalCellKind::Fredkin => 1.25,
-            R4lalCellKind::Toffoli | R4lalCellKind::CuccaroMaj => 1.55,
+            R4lalCellKind::Cnot | R4lalCellKind::Fredkin | R4lalCellKind::Mux => 1.25,
+            R4lalCellKind::Toffoli | R4lalCellKind::CuccaroMaj | R4lalCellKind::CuccaroUma => 1.55,
         };
         let asym_frac = match kind {
             R4lalCellKind::Buf | R4lalCellKind::Inv | R4lalCellKind::Swap => 0.0,
-            R4lalCellKind::Cnot | R4lalCellKind::Fredkin => 0.004,
-            R4lalCellKind::Toffoli | R4lalCellKind::CuccaroMaj => 0.006,
+            R4lalCellKind::Cnot | R4lalCellKind::Fredkin | R4lalCellKind::Mux => 0.004,
+            R4lalCellKind::Toffoli | R4lalCellKind::CuccaroMaj | R4lalCellKind::CuccaroUma => 0.006,
         };
 
         let mut samples = Vec::with_capacity(18);

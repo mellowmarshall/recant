@@ -1,0 +1,281 @@
+#![doc = "SPICE subcircuit reader that flattens a hierarchy to a transistor-level net graph."]
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::r4lal::region::UnionFind;
+
+const MAX_DEPTH: usize = 12;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fet {
+    pub(crate) pmos: bool,
+    pub(crate) w_nm: i64,
+    pub(crate) l_nm: i64,
+    pub(crate) d: usize,
+    pub(crate) g: usize,
+    pub(crate) s: usize,
+    pub(crate) b: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FetNet {
+    pub(crate) nets: Vec<String>,
+    pub(crate) ports: Vec<(String, usize)>,
+    pub(crate) fets: Vec<Fet>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Subckt {
+    ports: Vec<String>,
+    lines: Vec<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SpiceLib {
+    subckts: BTreeMap<String, Subckt>,
+}
+
+fn nm_value(raw: &str) -> Result<i64, String> {
+    let end = raw
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e')))
+        .unwrap_or(raw.len());
+    let v: f64 = raw[..end]
+        .parse()
+        .map_err(|_| format!("bad SPICE length {raw:?}"))?;
+    let scale = match raw[end..].chars().next() {
+        None => 1e9,
+        Some('m') => 1e6,
+        Some('u') => 1e3,
+        Some('n') => 1.0,
+        Some(c) => return Err(format!("unsupported SPICE length suffix {c:?} in {raw:?}")),
+    };
+    let nm = v * scale;
+    if !nm.is_finite() || nm <= 0.0 {
+        return Err(format!("non-positive SPICE length {raw:?}"));
+    }
+    Ok(nm.round() as i64)
+}
+
+fn mos_polarity(model: &str) -> Option<bool> {
+    match model {
+        "nmos_3p3" | "nfet_03v3" => Some(false),
+        "pmos_3p3" | "pfet_03v3" => Some(true),
+        _ => None,
+    }
+}
+
+fn mos_size(params: &[String]) -> Result<(i64, i64), String> {
+    let find = |key: &str| {
+        params
+            .iter()
+            .find_map(|p| p.strip_prefix(key))
+            .ok_or_else(|| format!("MOS line without {key}"))
+            .and_then(nm_value)
+    };
+    Ok((find("w=")?, find("l=")?))
+}
+
+fn logical_lines(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.split(" $").next().unwrap_or("").trim();
+        if line.is_empty() || line.starts_with('*') {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        match (low.strip_prefix('+'), out.last_mut()) {
+            (Some(rest), Some(prev)) => {
+                prev.push(' ');
+                prev.push_str(rest);
+            }
+            _ => out.push(low),
+        }
+    }
+    out
+}
+
+struct Flat {
+    ids: HashMap<String, usize>,
+    names: Vec<String>,
+    joins: Vec<(usize, usize)>,
+    fets: Vec<Fet>,
+}
+
+impl Flat {
+    fn net(&mut self, name: String) -> usize {
+        let next = self.names.len();
+        let id = *self.ids.entry(name.clone()).or_insert(next);
+        if id == next {
+            self.names.push(name);
+        }
+        id
+    }
+}
+
+impl SpiceLib {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let mut lib = Self::default();
+        let mut cur: Option<(String, Subckt)> = None;
+        for line in logical_lines(text) {
+            let tok: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+            match tok[0].as_str() {
+                ".subckt" => {
+                    if cur.is_some() || tok.len() < 2 {
+                        return Err(format!("bad or nested subcircuit header {line:?}"));
+                    }
+                    let ports = tok[2..]
+                        .iter()
+                        .take_while(|p| !p.contains('='))
+                        .cloned()
+                        .collect();
+                    let lines = Vec::new();
+                    cur = Some((tok[1].clone(), Subckt { ports, lines }));
+                }
+                ".ends" => {
+                    let (name, sub) = cur.take().ok_or(".ends without .subckt")?;
+                    if lib.subckts.insert(name.clone(), sub).is_some() {
+                        return Err(format!("duplicate subcircuit {name:?}"));
+                    }
+                }
+                _ => {
+                    if let Some((_, sub)) = cur.as_mut() {
+                        sub.lines.push(tok);
+                    }
+                }
+            }
+        }
+        match cur {
+            Some((name, _)) => Err(format!("subcircuit {name:?} has no .ends")),
+            None => Ok(lib),
+        }
+    }
+
+    pub(crate) fn ports(&self, name: &str) -> Result<&[String], String> {
+        self.subckts
+            .get(&name.to_ascii_lowercase())
+            .map(|s| s.ports.as_slice())
+            .ok_or_else(|| format!("missing SPICE subcircuit {name:?}"))
+    }
+
+    pub(crate) fn flatten(&self, name: &str) -> Result<FetNet, String> {
+        let top = name.to_ascii_lowercase();
+        let ports = self.ports(&top)?.to_vec();
+        let mut flat = Flat {
+            ids: HashMap::new(),
+            names: Vec::new(),
+            joins: Vec::new(),
+            fets: Vec::new(),
+        };
+        let nodes: Vec<usize> = ports.iter().map(|p| flat.net(p.clone())).collect();
+        self.expand(&top, &nodes, "", 0, &mut flat)?;
+        let mut uf = UnionFind::new(flat.names.len());
+        for &(a, b) in &flat.joins {
+            uf.join(a, b);
+        }
+        let mut dense: HashMap<usize, usize> = HashMap::new();
+        let mut nets = Vec::new();
+        let map: Vec<usize> = (0..flat.names.len())
+            .map(|i| {
+                let root = uf.find(i);
+                *dense.entry(root).or_insert_with(|| {
+                    nets.push(flat.names[root].clone());
+                    nets.len() - 1
+                })
+            })
+            .collect();
+        for f in &mut flat.fets {
+            (f.d, f.g, f.s, f.b) = (map[f.d], map[f.g], map[f.s], map[f.b]);
+        }
+        Ok(FetNet {
+            nets,
+            ports: ports
+                .into_iter()
+                .zip(nodes.iter().map(|&n| map[n]))
+                .collect(),
+            fets: flat.fets,
+        })
+    }
+
+    fn expand(
+        &self,
+        name: &str,
+        nodes: &[usize],
+        prefix: &str,
+        depth: usize,
+        flat: &mut Flat,
+    ) -> Result<(), String> {
+        let sub = self
+            .subckts
+            .get(name)
+            .ok_or_else(|| format!("missing SPICE subcircuit {name:?}"))?;
+        if depth > MAX_DEPTH || sub.ports.len() != nodes.len() {
+            return Err(format!("bad depth or port count for subcircuit {name:?}"));
+        }
+        let local: HashMap<&str, usize> = sub
+            .ports
+            .iter()
+            .map(String::as_str)
+            .zip(nodes.iter().copied())
+            .collect();
+        for tok in &sub.lines {
+            let mut node = |s: &String| match local.get(s.as_str()) {
+                Some(&n) => n,
+                None => flat.net(format!("{prefix}{s}")),
+            };
+            match tok[0].as_bytes()[0] {
+                b'r' | b'v' if tok.len() >= 4 => {
+                    let pair = (node(&tok[1]), node(&tok[2]));
+                    flat.joins.push(pair);
+                }
+                b'c' => {}
+                b'm' | b'x' => {
+                    let plain = tok.iter().take_while(|t| !t.contains('=')).count();
+                    let master = &tok[plain - 1];
+                    let pins: Vec<usize> = tok[1..plain - 1].iter().map(node).collect();
+                    match (mos_polarity(master), pins.as_slice()) {
+                        (Some(pmos), &[d, g, s, b]) => {
+                            let (w_nm, l_nm) = mos_size(&tok[plain..])?;
+                            flat.fets.push(Fet {
+                                pmos,
+                                w_nm,
+                                l_nm,
+                                d,
+                                g,
+                                s,
+                                b,
+                            });
+                        }
+                        (None, _) if tok[0].starts_with('x') => {
+                            let inner = format!("{prefix}{}.", tok[0]);
+                            self.expand(master, &pins, &inner, depth + 1, flat)?;
+                        }
+                        _ => return Err(format!("unsupported SPICE device {:?}", tok.join(" "))),
+                    }
+                }
+                _ => return Err(format!("unsupported SPICE card {:?}", tok.join(" "))),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hierarchy_flattens_and_resistors_merge_nets() {
+        let text = ".subckt inv a q vdd vss\nXp q a vdd vdd pfet_03v3 W=1.0u L=0.28u\n\
+            Mn q a vss vss nmos_3p3 w=500n\n+ l=0.28u\n.ends\n\
+            .subckt top i o vdd vss\nX1 i m vdd vss inv\nR1 m m2 5.0\nC1 m 0 1f\n\
+            X2 m2 o vdd vss inv\n.ends\n";
+        let lib = SpiceLib::parse(text).unwrap();
+        let net = lib.flatten("TOP").unwrap();
+        assert_eq!((net.fets.len(), net.nets.len()), (4, 5));
+        assert_eq!((net.fets[1].w_nm, net.fets[1].l_nm), (500, 280));
+        assert_eq!(net.fets[0].d, net.fets[2].g);
+        assert!(SpiceLib::parse(".subckt a b\n").is_err());
+        let bad = SpiceLib::parse(".subckt t a\nQ1 a a a npn\n.ends\n").unwrap();
+        assert!(bad.flatten("t").is_err());
+    }
+}

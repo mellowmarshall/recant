@@ -58,6 +58,7 @@ mod negotiate_types;
 pub mod partition;
 pub mod place;
 pub mod postlayout;
+pub mod r4lal;
 #[cfg(test)]
 mod report_validate;
 #[cfg(test)]

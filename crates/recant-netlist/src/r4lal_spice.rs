@@ -5,7 +5,9 @@ use std::fmt::Write;
 use crate::adiabatic_emit::sanitize_spice_ident;
 use crate::r4lal::R4lalNetlist;
 
-pub use crate::r4lal_spice_tb::emit_r4lal_spice_testbench;
+pub use crate::r4lal_spice_tb::{
+    SpiceDut, emit_r4lal_spice_testbench, emit_r4lal_testbench_for_dut,
+};
 
 pub(crate) fn emit_mos(
     out: &mut String,
@@ -199,33 +201,62 @@ Xrc c_l c_h ac_l ac_h ab_h ab_l maj_l maj_h phi_prev vss r4lal2w_drive_ccnot\n\
 .ends r4lal2w_cuccaro_maj\n\n",
     );
 
+    out.push_str(
+        ".subckt r4lal2w_cuccaro_uma m_h m_l ab_h ab_l ac_h ac_l a_h a_l s_h s_l c_h c_l phi_prev phi_cur vdd vss\n\
+Xca a_l a_h phi_cur vdd vss r4lal2w_core\n\
+Xcs s_l s_h phi_cur vdd vss r4lal2w_core\n\
+Xcc c_l c_h phi_cur vdd vss r4lal2w_core\n\
+Xfa a_l a_h ab_l ab_h ac_l ac_h m_l m_h phi_cur vss r4lal2w_drive_ccnot\n\
+Xfs s_h s_l ab_h ab_l ac_h ac_l m_l m_h phi_cur vss r4lal2w_drive_ccnot\n\
+Xfc c_l c_h ab_h ab_l ac_l ac_h m_l m_h phi_cur vss r4lal2w_drive_ccnot\n\
+Xrm m_l m_h a_l a_h s_h s_l c_l c_h phi_prev vss r4lal2w_drive_maj\n\
+Xrab ab_l ab_h s_l s_h c_l c_h phi_prev vss r4lal2w_drive_xor\n\
+Xrac ac_l ac_h a_l a_h c_l c_h phi_prev vss r4lal2w_drive_xor\n\
+.ends r4lal2w_cuccaro_uma\n\n",
+    );
+
+    out.push_str(
+        ".subckt r4lal2w_mux s_h s_l a_h a_l b_h b_l so_h so_l q_h q_l d_h d_l phi_prev phi_cur vdd vss\n\
+Xcs so_l so_h phi_cur vdd vss r4lal2w_core\n\
+Xcq q_l q_h phi_cur vdd vss r4lal2w_core\n\
+Xcd d_l d_h phi_cur vdd vss r4lal2w_core\n\
+Xfs so_l so_h s_l s_h phi_cur vss r4lal2w_drive1\n\
+Xfq q_l q_h s_l s_h a_l a_h b_l b_h phi_cur vss r4lal2w_drive_mux\n\
+Xfd d_l d_h a_l a_h b_l b_h phi_cur vss r4lal2w_drive_xor\n\
+Xrs s_l s_h so_l so_h phi_prev vss r4lal2w_drive1\n\
+Xra a_l a_h so_l so_h d_l d_h q_l q_h phi_prev vss r4lal2w_drive_ccnot\n\
+Xrb b_l b_h so_h so_l d_l d_h q_l q_h phi_prev vss r4lal2w_drive_ccnot\n\
+.ends r4lal2w_mux\n\n",
+    );
+
     out
 }
 
-fn wire_base(
-    id: usize,
-    in_map: &[Option<usize>],
-    scr_in_map: &[Option<usize>],
-    out_map: &[Option<usize>],
-    scr_out_map: &[Option<usize>],
-) -> String {
-    if let Some(i) = in_map[id] {
-        return format!("in_{i}");
+#[doc = "SPICE base name of every wire: `in_i`, `scr_in_k`, `out_j`, `scr_out_k`, or `w_id`."]
+pub fn wire_port_bases(net: &R4lalNetlist) -> Vec<String> {
+    let mut names: Vec<String> = (0..net.wires.len()).map(|id| format!("w_{id}")).collect();
+    for (wires, tag) in [
+        (&net.scratch_outputs, "scr_out"),
+        (&net.outputs, "out"),
+        (&net.scratch_inputs, "scr_in"),
+        (&net.inputs, "in"),
+    ] {
+        for (k, &w) in wires.iter().enumerate() {
+            names[w] = format!("{tag}_{k}");
+        }
     }
-    if let Some(k) = scr_in_map[id] {
-        return format!("scr_in_{k}");
-    }
-    if let Some(j) = out_map[id] {
-        return format!("out_{j}");
-    }
-    if let Some(k) = scr_out_map[id] {
-        return format!("scr_out_{k}");
-    }
-    format!("w_{id}")
+    names
 }
 
 #[doc = "Emit a complete, symmetric GF180MCU transistor-level 4-phase R4LAL-2W SPICE netlist exposing scratch ports for bidirectional operation."]
 pub fn emit_r4lal_spice(net: &R4lalNetlist, subckt: &str) -> String {
+    let mut out = emit_r4lal_subckt_library();
+    out.push_str(&emit_r4lal_top_subckt(net, subckt));
+    out
+}
+
+#[doc = "Emit only the top-level `.subckt` of `net`, to be combined with any library defining the R4LAL-2W cell subcircuits."]
+pub fn emit_r4lal_top_subckt(net: &R4lalNetlist, subckt: &str) -> String {
     let sub = sanitize_spice_ident(subckt);
     let mut in_map = vec![None; net.wires.len()];
     for (i, &w) in net.inputs.iter().enumerate() {
@@ -235,21 +266,10 @@ pub fn emit_r4lal_spice(net: &R4lalNetlist, subckt: &str) -> String {
     for (k, &w) in net.scratch_inputs.iter().enumerate() {
         scr_in_map[w] = Some(k);
     }
-    let mut out_map = vec![None; net.wires.len()];
-    for (j, &w) in net.outputs.iter().enumerate() {
-        out_map[w] = Some(j);
-    }
-    let mut scr_out_map = vec![None; net.wires.len()];
-    for (k, &w) in net.scratch_outputs.iter().enumerate() {
-        scr_out_map[w] = Some(k);
-    }
+    let bases = wire_port_bases(net);
+    let rails = |id: usize| (format!("{}_h", bases[id]), format!("{}_l", bases[id]));
 
-    let rails = |id: usize| -> (String, String) {
-        let base = wire_base(id, &in_map, &scr_in_map, &out_map, &scr_out_map);
-        (format!("{base}_h"), format!("{base}_l"))
-    };
-
-    let mut out = emit_r4lal_subckt_library();
+    let mut out = String::new();
     let _ = writeln!(
         out,
         "* R4LAL-2W 4-phase dual-rail adiabatic subcircuit: {sub} | stages={} | cells={} | fets={} | scratch={} | zero_garbage={}",

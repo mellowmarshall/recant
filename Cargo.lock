@@ -440,6 +440,7 @@ version = "0.1.0"
 dependencies = [
  "recant-meter",
  "recant-meter-budgets",
+ "recant-netlist",
  "recant-spice",
 ]
 

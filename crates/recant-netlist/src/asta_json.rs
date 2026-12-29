@@ -5,12 +5,19 @@ use std::collections::BTreeMap;
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_JSON_DEPTH: usize = 64;
 
-pub(crate) enum JsonVal {
+#[doc = "One parsed JSON value."]
+pub enum JsonVal {
+    #[doc = "`null`."]
     Null,
+    #[doc = "Boolean."]
     Bool(bool),
+    #[doc = "Number."]
     Num(f64),
+    #[doc = "String."]
     Str(String),
+    #[doc = "Array."]
     Arr(Vec<JsonVal>),
+    #[doc = "Object with unique keys."]
     Obj(BTreeMap<String, JsonVal>),
 }
 
@@ -240,7 +247,8 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-pub(crate) fn parse_json_object(text: &str) -> Result<BTreeMap<String, JsonVal>, String> {
+#[doc = "Parse `text` as one JSON object, rejecting duplicate keys and trailing data."]
+pub fn parse_json_object(text: &str) -> Result<BTreeMap<String, JsonVal>, String> {
     if text.len() > MAX_JSON_BYTES {
         return Err(format!("JSON payload exceeds {MAX_JSON_BYTES} byte cap"));
     }
@@ -261,7 +269,8 @@ pub(crate) fn parse_json_object(text: &str) -> Result<BTreeMap<String, JsonVal>,
     }
 }
 
-pub(crate) fn req_str<'a>(m: &'a BTreeMap<String, JsonVal>, k: &str) -> Result<&'a str, String> {
+#[doc = "Required string field `k`."]
+pub fn req_str<'a>(m: &'a BTreeMap<String, JsonVal>, k: &str) -> Result<&'a str, String> {
     match m.get(k) {
         Some(JsonVal::Str(s)) if !s.is_empty() => Ok(s.as_str()),
         Some(JsonVal::Str(_)) => Err(format!("field {k:?} cannot be empty")),
@@ -269,10 +278,8 @@ pub(crate) fn req_str<'a>(m: &'a BTreeMap<String, JsonVal>, k: &str) -> Result<&
     }
 }
 
-pub(crate) fn opt_str<'a>(
-    m: &'a BTreeMap<String, JsonVal>,
-    k: &str,
-) -> Result<Option<&'a str>, String> {
+#[doc = "Optional string field `k`."]
+pub fn opt_str<'a>(m: &'a BTreeMap<String, JsonVal>, k: &str) -> Result<Option<&'a str>, String> {
     match m.get(k) {
         None | Some(JsonVal::Null) => Ok(None),
         Some(JsonVal::Str(s)) if !s.is_empty() => Ok(Some(s.as_str())),
@@ -280,14 +287,16 @@ pub(crate) fn opt_str<'a>(
     }
 }
 
-pub(crate) fn req_num(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<f64, String> {
+#[doc = "Required finite number field `k`."]
+pub fn req_num(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<f64, String> {
     match m.get(k) {
         Some(JsonVal::Num(v)) if v.is_finite() => Ok(*v),
         _ => Err(format!("missing required finite numeric field {k:?}")),
     }
 }
 
-pub(crate) fn opt_num(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<Option<f64>, String> {
+#[doc = "Optional finite number field `k`."]
+pub fn opt_num(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<Option<f64>, String> {
     match m.get(k) {
         None | Some(JsonVal::Null) => Ok(None),
         Some(JsonVal::Num(v)) if v.is_finite() => Ok(Some(*v)),
@@ -295,7 +304,8 @@ pub(crate) fn opt_num(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<Option<f
     }
 }
 
-pub(crate) fn req_bool(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<bool, String> {
+#[doc = "Required boolean field `k`."]
+pub fn req_bool(m: &BTreeMap<String, JsonVal>, k: &str) -> Result<bool, String> {
     match m.get(k) {
         Some(JsonVal::Bool(v)) => Ok(*v),
         _ => Err(format!("missing required boolean field {k:?}")),

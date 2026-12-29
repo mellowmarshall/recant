@@ -30,6 +30,8 @@ pub fn cell_port_names(kind: R4lalCellKind) -> (&'static [&'static str], &'stati
         R4lalCellKind::Toffoli => (&["c1", "c2", "t"], &["c1o", "c2o", "to"]),
         R4lalCellKind::Fredkin => (&["c", "a", "b"], &["co", "ao", "bo"]),
         R4lalCellKind::CuccaroMaj => (&["a", "b", "c"], &["maj", "ab", "ac"]),
+        R4lalCellKind::CuccaroUma => (&["m", "ab", "ac"], &["a", "s", "c"]),
+        R4lalCellKind::Mux => (&["s", "a", "b"], &["so", "q", "d"]),
     }
 }
 
@@ -145,6 +147,48 @@ fn write_verilog_cell_body(out: &mut String, kind: R4lalCellKind) {
   assign maj = maj_reg;\n\
   assign ab  = ab_reg;\n\
   assign ac  = ac_reg;\n",
+            );
+        }
+        R4lalCellKind::CuccaroUma => {
+            out.push_str(
+                "  reg [1:0] a_reg, s_reg, c_reg;\n\
+  wire av = m[1] ^ (ab[1] & ac[1]);\n\
+  wire cv = av ^ ac[1];\n\
+  wire sv = cv ^ ab[1];\n\
+  always @(*) begin\n\
+    if (!phi[PHASE]) begin\n\
+      a_reg = 2'b00;\n\
+      s_reg = 2'b00;\n\
+      c_reg = 2'b00;\n\
+    end else if (m != 2'b00 && ab != 2'b00 && ac != 2'b00) begin\n\
+      a_reg = {av, ~av};\n\
+      s_reg = {sv, ~sv};\n\
+      c_reg = {cv, ~cv};\n\
+    end\n\
+  end\n\
+  assign a = a_reg;\n\
+  assign s = s_reg;\n\
+  assign c = c_reg;\n",
+            );
+        }
+        R4lalCellKind::Mux => {
+            out.push_str(
+                "  reg [1:0] so_reg, q_reg, d_reg;\n\
+  wire dv = a[1] ^ b[1];\n\
+  always @(*) begin\n\
+    if (!phi[PHASE]) begin\n\
+      so_reg = 2'b00;\n\
+      q_reg  = 2'b00;\n\
+      d_reg  = 2'b00;\n\
+    end else if (s != 2'b00 && a != 2'b00 && b != 2'b00) begin\n\
+      so_reg = s;\n\
+      q_reg  = s[1] ? b : a;\n\
+      d_reg  = {dv, ~dv};\n\
+    end\n\
+  end\n\
+  assign so = so_reg;\n\
+  assign q  = q_reg;\n\
+  assign d  = d_reg;\n",
             );
         }
     }

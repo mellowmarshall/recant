@@ -10,6 +10,7 @@ use crate::kernels::Kernel;
 use crate::optical::{RevCircuit, RevGate};
 use crate::optical_synth;
 use crate::r4lal::{R4lalCell, R4lalCellKind, R4lalError, R4lalNetlist, R4lalWire};
+use crate::r4lal_match::match_fused_cell;
 use crate::r4lal_verify::{compute_metrics, compute_useful_logic_ops, verify_zero_garbage};
 
 struct R4lalBuilder {
@@ -149,38 +150,6 @@ impl R4lalBuilder {
     }
 }
 
-fn match_cuccaro_maj(gates: &[RevGate], i: usize) -> Option<(usize, usize, usize)> {
-    if i + 2 >= gates.len() {
-        return None;
-    }
-    match (gates[i], gates[i + 1], gates[i + 2]) {
-        (
-            RevGate::Cnot {
-                control: a0,
-                target: b0,
-            },
-            RevGate::Cnot {
-                control: a1,
-                target: c1,
-            },
-            RevGate::Toffoli {
-                control1: t1,
-                control2: t2,
-                target: a2,
-            },
-        ) if a0 == a1
-            && a0 == a2
-            && b0 != c1
-            && a0 != b0
-            && a0 != c1
-            && ((t1 == b0 && t2 == c1) || (t1 == c1 && t2 == b0)) =>
-        {
-            Some((a0, b0, c1))
-        }
-        _ => None,
-    }
-}
-
 #[doc = "Lower a reversible `RevCircuit` into a verified, collision-free bijective 4-phase `R4lalNetlist`."]
 pub fn lower_rev_circuit_r4lal(
     circuit: &RevCircuit,
@@ -209,9 +178,9 @@ pub fn lower_rev_circuit_r4lal(
 
     let mut i = 0usize;
     while i < circuit.gates.len() {
-        if let Some((a, bb, c)) = match_cuccaro_maj(&circuit.gates, i) {
-            b.emit_bijective_gate(R4lalCellKind::CuccaroMaj, &[a, bb, c])?;
-            i += 3;
+        if let Some((kind, lanes, used)) = match_fused_cell(&circuit.gates[i..]) {
+            b.emit_bijective_gate(kind, &lanes)?;
+            i += used;
             continue;
         }
         match circuit.gates[i] {

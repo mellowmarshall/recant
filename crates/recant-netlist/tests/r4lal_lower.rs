@@ -289,3 +289,58 @@ fn staged_arithmetic_is_exact_and_clears_its_carry_lanes() {
         }
     }
 }
+
+#[test]
+fn complements_never_change_the_useful_logic_op_count() {
+    let not = |target| RevGate::Not { target };
+    let lower = |gates: Vec<RevGate>| {
+        let vars = vec!["a".into(), "b".into()];
+        let circuit = RevCircuit::from_gates(vars, 4, vec![], 1, gates).unwrap();
+        lower_rev_circuit_r4lal(&circuit, "ops").unwrap()
+    };
+    let [a, b, carry] = [0, 4, 8];
+    let mut add = Vec::new();
+    let lane = |k: usize| if k == 0 { carry } else { a + k - 1 };
+    for k in 0..4 {
+        add.extend([cnot(a + k, b + k), cnot(a + k, lane(k))]);
+        add.push(toffoli(b + k, lane(k), a + k));
+    }
+    for k in (0..4).rev() {
+        add.push(toffoli(b + k, lane(k), a + k));
+        add.extend([cnot(a + k, lane(k)), cnot(lane(k), b + k)]);
+    }
+    let flip: Vec<RevGate> = (b..b + 4).map(not).collect();
+    let subtract = [&flip[..], &add, &flip].concat();
+    let everywhere: Vec<RevGate> = add.iter().flat_map(|&g| [not(b), g, not(a + 3)]).collect();
+    let (plain, wrapped) = (lower(add), lower(subtract));
+    let inverters = |net: &R4lalNetlist| {
+        let kinds = &net.metrics.kind_counts;
+        kinds.get(&R4lalCellKind::Inv).copied()
+    };
+    assert_eq!((inverters(&plain), inverters(&wrapped)), (None, Some(8)));
+    assert!(wrapped.metrics.transistor_count > plain.metrics.transistor_count);
+    for x in 0..16 {
+        for y in 0..16 {
+            assert_eq!(plain.simulate(&[x, y]).unwrap(), [x, (x + y) & 15]);
+            let less = y.wrapping_sub(x) & 15;
+            assert_eq!(wrapped.simulate(&[x, y]).unwrap(), [x, less]);
+        }
+    }
+    let ops = |net: &R4lalNetlist| net.metrics.useful_logic_ops;
+    let (cells, cancelled_at_top_bit) = (4 + 4, 2 + 2);
+    let want = 3 * cells - cancelled_at_top_bit;
+    for net in [plain, wrapped, lower(everywhere)] {
+        assert_eq!(ops(&net), want);
+    }
+
+    let padded = [cnot(a, b), not(a), cnot(a, b), not(a)].repeat(8);
+    assert_eq!(ops(&lower(padded)), 0);
+    assert_eq!(ops(&lower(flip)), 0);
+    for width in 1..=8 {
+        let rc = |op| {
+            let text = format!("a b\n\nprocedure main\n  b {op} a");
+            ops(&lower_rc_source_r4lal("ops", &text, width, &[]).unwrap().1)
+        };
+        assert_eq!(rc("+="), rc("-="), "w={width}");
+    }
+}

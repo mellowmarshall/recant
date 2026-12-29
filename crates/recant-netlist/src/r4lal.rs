@@ -155,7 +155,7 @@ pub struct R4lalMetrics {
     pub cell_count: u64,
     #[doc = "Total alignment buffers inserted."]
     pub buffer_count: u64,
-    #[doc = "Reduced (commuting-inverse cancelled) logical gate operations excluding alignment buffers and swaps."]
+    #[doc = "Reduced (commuting-inverse cancelled) logical gate operations excluding alignment buffers, swaps, and complements."]
     pub useful_logic_ops: u64,
     #[doc = "Total MOSFET count across all cells plus stage-0 regenerative cores."]
     pub transistor_count: u64,

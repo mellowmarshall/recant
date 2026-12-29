@@ -105,23 +105,31 @@ fn stack(t: &Tech, l: usize, c: i64, rows: impl Iterator<Item = i64>, out: &mut 
 }
 
 #[doc = "Rows needed under the core for ballast plates holding `ballast_f` farads per phase."]
-pub(crate) fn ballast_rows(t: &Tech, ballast_f: [f64; 4]) -> i64 {
-    let used: i64 = ballast_f.iter().map(|&c| plate_size(t, c).1).sum();
-    (used / t.pitch) + 1 + 4 * 2 + BALLAST_GAP_ROWS + 3
+pub(crate) fn ballast_rows(t: &Tech, ballast_f: [f64; 4]) -> Result<i64, String> {
+    let mut used = 0;
+    for c in ballast_f {
+        used += plate_size(t, c)?.1;
+    }
+    Ok((used / t.pitch) + 1 + 4 * 2 + BALLAST_GAP_ROWS + 3)
 }
 
 #[doc = "Narrowest plate `(width, height)` for half of one phase's ballast inside the largest allowed MIM side."]
-fn plate_size(t: &Tech, ballast_f: f64) -> (i64, i64) {
+fn plate_size(t: &Tech, ballast_f: f64) -> Result<(i64, i64), String> {
     let um2 = 0.5 * ballast_f * 1e15 / t.rules.mim_cap_ff_per_um2;
     let height = |width: i64| {
-        let half = (um2 / t.rules.um(width) / t.rules.um(1) / 2.0).round() as i64;
-        2 * half
+        let half = (um2 / t.rules.um(width) / t.rules.um(1) / 2.0).round();
+        (2.0 * half) as i64
     };
-    let mut width = BALLAST_WIDTH;
-    while height(width) > t.rules.mim_max_side {
-        width += BALLAST_WIDTH;
-    }
-    (width, height(width))
+    let sides = t.rules.mim_min_side..=t.rules.mim_max_side;
+    (1..)
+        .map(|k| k * BALLAST_WIDTH)
+        .take_while(|w| sides.contains(w))
+        .map(|w| (w, height(w)))
+        .find(|(_, h)| sides.contains(h))
+        .ok_or_else(|| {
+            let [low, high] = [*sides.start(), *sides.end()].map(|s| t.rules.um(s));
+            format!("no {um2:.1} um2 MIM ballast plate has both sides within {low}..{high} um")
+        })
 }
 
 fn draw_ballast(
@@ -130,19 +138,20 @@ fn draw_ballast(
     f: &Frame,
     ballast_f: [f64; 4],
     out: &mut Shapes,
-) -> ([i64; 4], Vec<Plate>) {
+) -> Result<([i64; 4], Vec<Plate>), String> {
     let y = &t.rules.layers;
     let half = t.rules.htree_m5_w / 2;
     let top = t.at(f.dy - BALLAST_GAP_ROWS);
     let mut ends = [0; 4];
     let mut plates = Vec::new();
+    let mut limit = 0;
     for (spine, s) in plan.spines.into_iter().enumerate() {
         let mut y1 = top;
         let (mut low_x, mut high_x) = (i64::MAX, i64::MIN);
         for (p, &c) in ballast_f.iter().enumerate() {
             let col = s + offset(p) + f.dx;
             let x1 = t.at(col) + half;
-            let (w, h) = plate_size(t, c);
+            let (w, h) = plate_size(t, c)?;
             let plate = Rect::new(x1 - w, y1 - h, x1, y1);
             out.push((y.fusetop, plate));
             let mark = PLATE_MARGIN / 2;
@@ -180,6 +189,14 @@ fn draw_ballast(
             high_x + PLATE_MARGIN,
             top + PLATE_MARGIN,
         );
+        if base.x0 < limit {
+            return Err(format!(
+                "MIM ballast under spine {spine} starts at {:.2} um, left of its limit {:.2} um",
+                t.rules.um(base.x0),
+                t.rules.um(limit)
+            ));
+        }
+        limit = base.x1 + t.rules.mim_space;
         out.push((y.m4, base));
         let inner = t.rules.mim_via_enc + t.via_half;
         let cols = (0..)
@@ -188,7 +205,7 @@ fn draw_ballast(
             .filter(|&c| t.at(c) - inner >= base.x0);
         out.extend(cols.map(|c| (y.v4, t.via_rect(c, f.ring_low))));
     }
-    (ends, plates)
+    Ok((ends, plates))
 }
 
 #[doc = "Draw the four phase trees, their shields, the VSS ring, and the ballast plates."]
@@ -198,14 +215,14 @@ pub(crate) fn draw_tree(
     trunks: &[Trunk],
     f: &Frame,
     ballast_f: [f64; 4],
-) -> (Shapes, Vec<Plate>) {
+) -> Result<(Shapes, Vec<Plate>), String> {
     let mut out = Shapes::new();
     let (m4, m5) = (t.metal(3), t.metal(4));
     let half = t.rules.htree_m5_w / 2;
     let shield = t.rules.htree_shield_w / 2;
     let wide = t.pitch + t.wire_half;
     let mid = plan.mid + f.dy;
-    let (ends, plates) = draw_ballast(t, plan, f, ballast_f, &mut out);
+    let (ends, plates) = draw_ballast(t, plan, f, ballast_f, &mut out)?;
     for p in 0..4 {
         let y = mid + offset(p);
         let [a, b] = plan.spines.map(|s| s + offset(p) + f.dx);
@@ -269,7 +286,7 @@ pub(crate) fn draw_tree(
         let r = flat_bar(t, f.ring_left, f.ring_right, y, half);
         out.push((m5, Rect::new(r.x0 - half, r.y0, r.x1 + half, r.y1)));
     }
-    (out, plates)
+    Ok((out, plates))
 }
 
 #[cfg(test)]
@@ -282,10 +299,44 @@ mod tests {
         let t = Tech::new(Gf180Rules::gf180mcu_5lm_9k()).unwrap();
         for k in 0..80 {
             let want = MIN_BALLAST_F + f64::from(k) * 100.0e-15;
-            let (w, h) = plate_size(&t, want);
+            let (w, h) = plate_size(&t, want).unwrap();
             assert!(w.min(h) >= t.rules.mim_min_side && w.max(h) <= t.rules.mim_max_side);
             let got = 2e-15 * t.um2(w * h) * t.rules.mim_cap_ff_per_um2;
             assert!((got / want - 1.0).abs() < 2e-3, "{want:e} -> {got:e}");
         }
+    }
+
+    #[test]
+    fn ballast_that_cannot_fit_is_a_geometry_error() {
+        let t = Tech::new(Gf180Rules::gf180mcu_5lm_9k()).unwrap();
+        for bad in [0.0, -1e-12, 1e-9, f64::INFINITY, f64::NAN] {
+            let e = plate_size(&t, bad).unwrap_err();
+            assert!(e.contains("both sides within"), "{bad}: {e}");
+            assert_eq!(ballast_rows(&t, [MIN_BALLAST_F, bad, 0.0, 0.0]), Err(e));
+        }
+        let place = |spines, ballast_f| {
+            let plan = TreePlan {
+                spines,
+                ..TreePlan::new(TreePlan::MIN_COLS, &[])
+            };
+            let dy = ballast_rows(&t, ballast_f).unwrap();
+            let f = Frame {
+                dx: 9,
+                dy,
+                ring_left: 2,
+                ring_right: 80,
+                ring_low: 2,
+                ring_high: dy + 40,
+            };
+            draw_tree(&t, &plan, &[], &f, ballast_f).map(|(_, plates)| plates.len())
+        };
+        let (thin, wide) = ([2.0e-12; 4], [3.0e-12; 4]);
+        let narrow = TreePlan::new(TreePlan::MIN_COLS, &[]).spines;
+        assert_eq!(place(narrow, thin), Ok(8));
+        let e = place(narrow, wide).unwrap_err();
+        assert!(e.contains("spine 0") && e.contains("limit 0.00 um"), "{e}");
+        assert_eq!(place([100, 160], wide), Ok(8));
+        let e = place([100, 136], wide).unwrap_err();
+        assert!(e.contains("spine 1"), "{e}");
     }
 }

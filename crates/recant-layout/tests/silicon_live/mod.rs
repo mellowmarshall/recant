@@ -18,6 +18,7 @@ const FREQ_HZ: f64 = 1.0e6;
 const WORKERS: usize = 4;
 const MIN_RECOVERY: f64 = 0.90;
 const RUN_BYTES: u64 = 1 << 30;
+const MIN_DRC_RULES: usize = 690;
 
 pub struct Macro {
     pub build: SiliconBuild,
@@ -94,8 +95,8 @@ fn simulate(job: &Job<'_>, tool: &Path, header: &str) -> Result<f64, String> {
 }
 
 /// Run every vector forward and its image in reverse, require exact bits and
-/// clean scratch, and return each macro's recovery per run.
-pub fn check_spice(macros: &[Macro]) -> Vec<Vec<f64>> {
+/// clean scratch, and return each macro's `[forward, reverse]` recovery per vector.
+pub fn check_spice(macros: &[Macro]) -> Vec<Vec<[f64; 2]>> {
     let tool = tools_dir().join("bin/ngspice");
     assert!(tool.is_file(), "missing ngspice at {}", tool.display());
     let pdk = Gf180Pdk::locate().expect("pinned GF180MCU PDK");
@@ -127,13 +128,15 @@ pub fn check_spice(macros: &[Macro]) -> Vec<Vec<f64>> {
         }
     }
     let next = AtomicUsize::new(0);
-    let results = Mutex::new(Vec::new());
+    let results = Mutex::new(BTreeMap::new());
     std::thread::scope(|s| {
         for _ in 0..WORKERS {
             s.spawn(recant_meter::carry(|| {
-                while let Some((k, job)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((k, job)) = jobs.get(at) else { break };
                     let got = ngspice::sized(RUN_BYTES, || simulate(job, &tool, &header));
-                    results.lock().unwrap().push((*k, job, got));
+                    results.lock().unwrap().insert(at, (*k, job, got));
                 }
             }));
         }
@@ -142,14 +145,14 @@ pub fn check_spice(macros: &[Macro]) -> Vec<Vec<f64>> {
     assert_eq!(results.len(), jobs.len());
     let mut span: BTreeMap<(usize, bool), (f64, f64, usize)> = BTreeMap::new();
     let mut failures = Vec::new();
-    let mut out = vec![Vec::new(); macros.len()];
-    for (k, job, got) in &results {
+    let mut runs = vec![Vec::new(); macros.len()];
+    for (k, job, got) in results.values() {
         let name = job.build.net.name.as_str();
         match got {
             Ok(eta) if *eta >= MIN_RECOVERY => {
                 let e = span.entry((*k, job.reverse)).or_insert((1.0, 0.0, 0));
                 *e = (e.0.min(*eta), e.1.max(*eta), e.2 + 1);
-                out[*k].push(*eta);
+                runs[*k].push(*eta);
             }
             other => failures.push(format!("{name} {:?} -> {other:?}", job.seed)),
         }
@@ -166,7 +169,8 @@ pub fn check_spice(macros: &[Macro]) -> Vec<Vec<f64>> {
         );
     }
     assert!(failures.is_empty(), "{failures:#?}");
-    out
+    let pairs = |r: &Vec<f64>| r.as_chunks().0.to_vec();
+    runs.iter().map(pairs).collect()
 }
 
 pub struct Scratch(pub PathBuf);
@@ -250,7 +254,7 @@ pub fn check_drc(macros: &[Macro]) {
         let rules = text.matches("<category>\n").count();
         let found = text.matches("<item>").count();
         println!("FOUNDRY_DRC {name}: {found} violations, {rules} rule categories");
-        assert!(rules > 300, "{name}: only {rules} rules ran");
+        assert!(rules >= MIN_DRC_RULES, "{name}: only {rules} rules ran");
         assert_eq!(found, 0, "{name}");
     });
 }

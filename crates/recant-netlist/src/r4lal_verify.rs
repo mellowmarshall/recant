@@ -70,7 +70,6 @@ fn gates_commute(a: RevGate, b: RevGate) -> bool {
 
 fn same_self_inverse(a: RevGate, b: RevGate) -> bool {
     match (a, b) {
-        (RevGate::Not { target: t1 }, RevGate::Not { target: t2 }) => t1 == t2,
         (RevGate::Swap { a: a1, b: b1 }, RevGate::Swap { a: a2, b: b2 }) => {
             (a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)
         }
@@ -112,8 +111,10 @@ fn same_self_inverse(a: RevGate, b: RevGate) -> bool {
     }
 }
 
+#[doc = "Logic gates left after commuting inverses cancel. Complements are dual-rail wire swaps, so they neither count nor block a cancellation."]
 pub(crate) fn compute_useful_logic_ops(gates: &[RevGate]) -> u64 {
-    let mut cur: Vec<RevGate> = gates.to_vec();
+    let logic = |g: &&RevGate| !matches!(g, RevGate::Not { .. });
+    let mut cur: Vec<RevGate> = gates.iter().filter(logic).copied().collect();
     loop {
         let mut next: Vec<RevGate> = Vec::with_capacity(cur.len());
         let mut changed = false;

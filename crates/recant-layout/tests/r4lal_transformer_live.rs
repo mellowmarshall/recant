@@ -15,7 +15,7 @@ use recant_netlist::emit_rc::parse_module;
 use recant_netlist::r4lal_lower::lower_rc_module_r4lal;
 use silicon_live::{Macro, Scratch, check_drc, check_lvs, check_spice};
 
-const MAX_STAR_ERROR: f64 = 0.002;
+const MAX_STAR_ERROR: f64 = 0.001;
 const MAX_TABLE_ERROR: f64 = 0.02;
 
 fn build(name: &str, width: usize, star: bool, vectors: &[&[u32]]) -> Macro {
@@ -65,9 +65,14 @@ fn clock_star_and_full_mesh_agree_on_ngspice() {
     ] {
         let views = [false, true].map(|star| build(name, 4, star, &[vector]));
         let got = check_spice(&views);
-        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-        let miss = (mean(&got[0]) - mean(&got[1])).abs();
-        assert!(miss < MAX_STAR_ERROR, "{name}: {got:?}");
+        let ([mesh], [star]) = (&got[0][..], &got[1][..]) else {
+            panic!("{name}: {got:?}")
+        };
+        for (way, k) in [("forward", 0), ("reverse", 1)] {
+            let miss = (mesh[k] - star[k]).abs();
+            println!("STAR_ERROR {name} {way}: {:.4} pp", 100.0 * miss);
+            assert!(miss <= MAX_STAR_ERROR, "{name} {way}: {got:?}");
+        }
     }
 }
 
@@ -132,7 +137,14 @@ fn committed_cell_tables_reproduce_on_ngspice() {
         assert_eq!(new.cells.len(), old.cells.len());
         for (a, b) in new.cells.iter().zip(&old.cells) {
             let sum = |c: &Engine1CharEntry| c.e_adiab_j + c.e_leak_j + c.e_nonadiab_j;
-            for (x, y) in [(sum(a), sum(b)), (a.c_eff_f, b.c_eff_f)] {
+            assert_eq!(a.name, b.name);
+            for (x, y) in [
+                (sum(a), sum(b)),
+                (a.r_on_ohm, b.r_on_ohm),
+                (a.c_eff_f, b.c_eff_f),
+                (a.c_eff_data0_f, b.c_eff_data0_f),
+                (a.c_eff_data1_f, b.c_eff_data1_f),
+            ] {
                 assert!(
                     (x / y - 1.0).abs() < MAX_TABLE_ERROR,
                     "{corner} {a:?} {b:?}"

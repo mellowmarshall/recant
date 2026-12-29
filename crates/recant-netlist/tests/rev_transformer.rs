@@ -100,6 +100,7 @@ fn check(kernel: &cases::Kernel, width: usize) {
     let staged = lower_module_r4lal(&m, width, &[]).unwrap();
     assert!(staged.zero_garbage && staged.terminal_stage() < net.terminal_stage());
     assert!(staged.metrics.transistor_count < metrics.transistor_count);
+    assert!(staged.metrics.useful_logic_ops <= metrics.useful_logic_ops);
     for input in &inputs {
         let out = staged.simulate(input).unwrap();
         assert_eq!(out, net.simulate(input).unwrap());

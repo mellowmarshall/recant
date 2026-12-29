@@ -1,0 +1,13 @@
+input_word positive saturated
+
+procedure relu16(x, dst)
+  dst += (x & 0x7fff) & (((x & 0xffff) >> 15) - 1)
+
+procedure clamp8(x, dst)
+  dst += (127 ^ (0 - ((x & 0xffff) >> 15))) ^
+         ((x ^ 127 ^ (0 - ((x & 0xffff) >> 15))) & 127 &
+          (0 - (((x + 128) & 0xffff) < 256)))
+
+procedure main
+  call relu16(input_word, positive);
+  call clamp8(input_word, saturated)

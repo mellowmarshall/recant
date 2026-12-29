@@ -1,0 +1,10 @@
+x0 x1 x2 acc0 acc1
+
+procedure ternary(a, b, c, u, v)
+  u += a;
+  u -= c;
+  v += b;
+  v -= a
+
+procedure main
+  call ternary(x0, x1, x2, acc0, acc1)

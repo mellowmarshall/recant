@@ -131,3 +131,21 @@ fn inv_not_swap_and_cuccaro_maj_verify_forward_reverse_and_dirty_scratch() {
         }
     }
 }
+
+#[test]
+fn wide_clamp_requires_every_scratch_bit_to_return_to_zero() {
+    let src = include_str!("../kernels/transformer/branchless_relu_clamp.rc");
+    let (module, clean) = lower_rc_source_r4lal("clamp", src, 16, &[]).unwrap();
+    assert!(!clean.scratch_inputs.is_empty());
+    assert!(clean.zero_garbage);
+    let mut circuit = recant_netlist::optical_synth::synthesize_module(&module, 16, &[]).unwrap();
+    circuit.gates.push(RevGate::Cnot {
+        control: 15,
+        target: circuit.store_bits(),
+    });
+    let dirty = lower_rev_circuit_r4lal(&circuit, "missing_uncompute").unwrap();
+    assert!(!dirty.zero_garbage);
+    assert_eq!(dirty.dirty_scratch_bits, 1);
+    assert!(dirty.simulate(&[0x8000, 0, 0]).is_err());
+    assert!(dirty.simulate(&[0x7fff, 0, 0]).is_ok());
+}

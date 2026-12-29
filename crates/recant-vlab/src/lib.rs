@@ -10,6 +10,8 @@ mod deflate;
 mod endurance;
 #[doc = "Energy closure checks."]
 pub mod energy;
+#[doc = "In-process research memory retry screening and verdict persistence."]
+pub mod lab_gate;
 mod metrology;
 mod package;
 #[doc = "Waveform readers."]

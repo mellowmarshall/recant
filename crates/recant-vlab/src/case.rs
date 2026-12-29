@@ -3,12 +3,12 @@ use crate::{
     coils::{self, Coil},
     raw::{JSON_LIMIT, read_bounded},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Digest;
 use std::path::PathBuf;
 
-#[derive(Default, Deserialize, PartialEq, Clone, Copy)]
+#[derive(Default, Deserialize, Serialize, PartialEq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stimulus {
     #[default]
@@ -16,7 +16,7 @@ pub(crate) enum Stimulus {
     AllZero,
 }
 
-#[derive(Deserialize, PartialEq, Clone, Copy)]
+#[derive(Deserialize, Serialize, PartialEq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Tank {
     None,
@@ -49,7 +49,7 @@ enum DeckOnlyField {
     WellOhm,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Case {
     pub tag: String,
@@ -143,6 +143,21 @@ impl Case {
             return Err("invalid capture case".into());
         }
         Ok(())
+    }
+    pub fn resolved_temp_c(&self) -> Result<Option<f64>> {
+        if let Some(temp) = self.temp {
+            if !temp.is_finite() || temp <= -273.15 {
+                return Err("invalid temperature".into());
+            }
+            return Ok(Some(temp));
+        }
+        match self.corner.as_str() {
+            "TT" => Ok(Some(27.)),
+            "FF" => Ok(Some(125.)),
+            "SS" => Ok(Some(-40.)),
+            _ if self.tank != Tank::None => Err("unknown corner".into()),
+            _ => Ok(None),
+        }
     }
     pub fn winding(&self, hash: &mut sha2::Sha256) -> Result<Option<Coil>> {
         if self.tank == Tank::None {

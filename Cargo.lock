@@ -625,6 +625,7 @@ name = "recant-vlab"
 version = "0.1.0"
 dependencies = [
  "recant-em3d",
+ "recant-lab",
  "serde",
  "serde_json",
  "sha2",

@@ -227,8 +227,9 @@ accumulator is found per output, in i64, over that output's own taps.
   coefficients to reversible add/subtract (`acc += x`, `acc -= x`) and
   left-shift (`acc += x << k`, `acc -= x << k`) updates with zero ROM reads
   and zero multiplies; other nonzero weights load from ROM with `t ^= m[a]`.
-  Legacy `Stage::Dense` layers and explicit parked weight banks retain their
-  ROM and banked MAC forms. The layer requantizes `acc` into the output word
+  Legacy `Stage::Layer` layers without a convolution window (`conv: None`)
+  and explicit parked weight banks retain their ROM and banked MAC forms. The
+  layer requantizes `acc` into the output word
   with an 8-step binary search of the table, with the signed compare
   `!((acc ^ 0x80000000) < (T ^ 0x80000000))`. Then it uncalls `mac<L>_<j>`,
   which sets `acc` to 0 again.

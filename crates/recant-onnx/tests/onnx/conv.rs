@@ -625,13 +625,10 @@ fn a_conv_accumulator_that_can_pass_i32_is_refused() {
     assert!(matches!(e, ImportError::Range { layer: 0, .. }), "{e}");
 }
 
-#[test]
-fn conv_1d_and_2d_unit_and_pow2_taps_lower_with_zero_mul_and_zero_weight_mxor() {
+fn unit_and_pow2_conv_cases() -> [(&'static str, Vec<u8>, Vec<i32>); 2] {
     use crate::onnx_builder::{
         add_qdq_pair, add_qparams, attr_ints, build_model, node, tensor_i8, tensor_i32, value_info,
-        verify_rmir_and_pisa,
     };
-    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, ShiftOp, UpdateOp};
     use recant_onnx::tensor::FLOAT;
 
     let build_conv = |in_dims: &[i64],
@@ -693,13 +690,18 @@ fn conv_1d_and_2d_unit_and_pow2_taps_lower_with_zero_mul_and_zero_weight_mxor() 
         &[0, 0, 0, 0],
         &[1, 1],
     );
-
-    let cases: [(&str, Vec<u8>, Vec<i32>); 2] = [
+    [
         ("conv1d", conv1d, vec![-12, 7, 0, 19, -5]),
         ("conv2d", conv2d, vec![-10, 4, 8, -3, 15, -7, 2, 11, -6]),
-    ];
+    ]
+}
 
-    for (label, bytes, x) in cases {
+#[test]
+fn conv_1d_and_2d_unit_and_pow2_taps_lower_with_zero_mul_and_zero_weight_mxor() {
+    use crate::onnx_builder::verify_rmir_and_pisa;
+    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, ShiftOp, UpdateOp};
+
+    for (label, bytes, x) in unit_and_pow2_conv_cases() {
         let imported = import(&bytes).expect(label);
         let md = module(&imported.source);
         let mut mac_procs = 0usize;
@@ -774,6 +776,102 @@ fn conv_1d_and_2d_unit_and_pow2_taps_lower_with_zero_mul_and_zero_weight_mxor() 
             &want,
             false,
             true,
+        );
+    }
+}
+
+#[test]
+fn spatial_partition_conv_unit_and_pow2_taps_lower_with_zero_mul() {
+    use recant_backend::exec::Outcome;
+    use recant_emu::machine::Dir;
+    use recant_mir::ir::{BinOp, Expr, Instr, ShiftOp, UpdateOp};
+    use recant_onnx::spatial_partition::{Network, Policy};
+
+    for (label, bytes, x) in unit_and_pow2_conv_cases() {
+        let imported = import(&bytes).expect(label);
+        let want = stage(&imported.net.stages[0], std::slice::from_ref(&x));
+        let net = Network::qdq(&bytes, &x).expect(label);
+        let program = net.emit(1, Policy::default()).expect(label);
+
+        // Inspect emitted Edition 2028 spatial source for Conv0_compute.
+        let src = program.source();
+        let start_fn = src
+            .find("fn Conv0_compute() {")
+            .unwrap_or_else(|| panic!("{label}: missing Conv0_compute in spatial source"));
+        let rest = &src[start_fn..];
+        let end_fn = rest
+            .find("\n    }\n")
+            .unwrap_or_else(|| panic!("{label}: unterminated Conv0_compute"));
+        let conv_src = &rest[..end_fn];
+        assert!(
+            conv_src.contains("<< 1") && conv_src.contains("<< 2"),
+            "{label}: expected power-of-two shifts in spatial Conv0_compute source:\n{conv_src}"
+        );
+        assert!(
+            !conv_src.contains(" * "),
+            "{label}: expected 0 projection multiplies in spatial Conv0_compute source:\n{conv_src}"
+        );
+
+        // Inspect lowered spatial R-MIR for Island0::Conv0_compute.
+        let md = program.module();
+        let proc = md
+            .procs
+            .iter()
+            .find(|p| p.name == "Island0::Conv0_compute")
+            .unwrap_or_else(|| panic!("{label}: missing Island0::Conv0_compute proc"));
+        let mut unit_taps = 0usize;
+        let mut shift_taps = 0usize;
+        let mut proj_muls = 0usize;
+        for blk in &proc.blocks {
+            for instr in &blk.body {
+                if let Instr::Update { op, e, .. } = instr {
+                    if e.any_bin(|b| b == BinOp::Mul) {
+                        proj_muls += 1;
+                    } else if matches!(op, UpdateOp::Add | UpdateOp::Sub) {
+                        match e {
+                            Expr::Val(_) => unit_taps += 1,
+                            Expr::Shift(ShiftOp::Left, inner, k)
+                                if matches!(&**inner, Expr::Val(_)) && (1..=31).contains(k) =>
+                            {
+                                shift_taps += 1;
+                            }
+                            Expr::Lit(_) => {}
+                            other => panic!(
+                                "{label}: unexpected update in Island0::Conv0_compute: {other:?}"
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            unit_taps > 0 && shift_taps > 0,
+            "{label}: expected spatial unit ({unit_taps}) and shift ({shift_taps}) taps"
+        );
+        assert_eq!(
+            proj_muls, 0,
+            "{label}: expected 0 spatial projection Mul instructions"
+        );
+
+        // Verify bit-exact forward and backward execution on R-MIR and PISA-T.
+        let run = program.verify(&x).expect(label);
+        assert_eq!(run.output, want, "{label}: spatial R-MIR output mismatch");
+        assert_eq!(run.forward_steps, run.backward_steps);
+
+        let (start, end_want) = program.stores(&x).expect(label);
+        let checked = recant_mir::wf::check(md).expect(label);
+        let code =
+            recant_backend::compile_mem(&checked, program.memory().len() as u32).expect(label);
+        let execute = |s: &[u32], dir| match code.run(code.load(s, dir), 100_000_000) {
+            Outcome::Done(words) => words,
+            other => panic!("{label}: PISA-T stopped {other:?}"),
+        };
+        let end = execute(&start, Dir::Forward);
+        assert_eq!(end, end_want, "{label}: spatial PISA-T forward mismatch");
+        assert_eq!(
+            execute(&end, Dir::Backward),
+            start,
+            "{label}: spatial PISA-T backward mismatch"
         );
     }
 }

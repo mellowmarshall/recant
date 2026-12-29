@@ -283,3 +283,376 @@ fn analyze_and_replay_require_endurance_for_active_and_zero_stimuli() {
     }
     fs::remove_dir(root).unwrap();
 }
+
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("vlab-cli-{name}-{}-{id}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_vlab(args: &[&str], strip_path: bool) -> std::process::Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_recant-vlab"));
+    cmd.args(args);
+    if strip_path {
+        cmd.env_remove("PATH");
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn screen_subcommand_handles_clear_dead_fail_and_fail_closed_stores() {
+    let work = TempDir::new("screen");
+    let case_path = work.path().join("case.json");
+    let mut cfg = settings("screen_case");
+    cfg["launch"] = json!("edge");
+    cfg["ramp_s"] = json!(2e-6);
+    fs::write(&case_path, cfg.to_string()).unwrap();
+    let case_str = case_path.to_str().unwrap();
+
+    let empty_lab = TempDir::new("screen-empty");
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            empty_lab.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["passed"], true);
+    assert_eq!(body["blocked"], false);
+    assert_eq!(body["dead_cards"], json!([]));
+    assert_eq!(body["failed_runs"], json!([]));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("No workspace lab.db found"));
+
+    let dead_lab = TempDir::new("screen-dead");
+    recant_lab::log_card(
+        dead_lab.path(),
+        json!({
+            "card_id": "DEAD-007",
+            "kind": "DEAD",
+            "domain": "virtual-lab",
+            "title": "Slow edge launch ramp",
+            "summary": "Edge launch >= 1 us fails",
+            "root_cause": "Quadrature slip",
+            "reopen_condition": "Verified pre-launch phase park across corners",
+            "measured": {
+                "match_rules": [{
+                    "name": "slow_edge_ramp",
+                    "all": [
+                        {"field": "launch", "eq": "edge"},
+                        {"field": "ramp_s", "gte": 1e-6}
+                    ]
+                }]
+            }
+        }),
+        None,
+    )
+    .unwrap();
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            dead_lab.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["passed"], false);
+    assert_eq!(body["blocked"], true);
+    assert_eq!(body["dead_cards"][0]["card_id"], "DEAD-007");
+
+    let fail_lab = TempDir::new("screen-fail");
+    let inputs = recant_vlab::lab_gate::extract_inputs(&cfg).unwrap();
+    recant_lab::log_run(
+        fail_lab.path(),
+        json!({
+            "run_id": "prior-fail-1",
+            "domain": inputs.domain,
+            "pdk": inputs.pdk,
+            "corner": inputs.corner,
+            "params": inputs.params,
+            "verdict": "FAIL"
+        }),
+        &[],
+        None,
+    )
+    .unwrap();
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            fail_lab.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["passed"], false);
+    assert_eq!(body["blocked"], true);
+    assert_eq!(body["failed_runs"][0]["run_id"], "prior-fail-1");
+
+    let populated_mirror = TempDir::new("screen-populated-mirror");
+    fs::write(
+        populated_mirror.path().join("lab_runs.jsonl"),
+        b"{\"run_id\":\"r\"}\n",
+    )
+    .unwrap();
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            populated_mirror.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("recant-lab rebuild"));
+
+    let cards_only = TempDir::new("screen-cards-only");
+    fs::create_dir(cards_only.path().join("cards")).unwrap();
+    fs::write(cards_only.path().join("cards/DEAD-007.json"), b"{}").unwrap();
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            cards_only.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("recant-lab rebuild"));
+
+    let corrupt = TempDir::new("screen-corrupt");
+    fs::write(corrupt.path().join("lab.db"), b"corrupt-bytes").unwrap();
+    fs::write(corrupt.path().join("lab_runs.jsonl"), "").unwrap();
+    fs::write(corrupt.path().join("lab_cards.jsonl"), "").unwrap();
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            corrupt.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+#[test]
+fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
+    let work = TempDir::new("closed-loop");
+    let lab = TempDir::new("closed-loop-lab");
+    let case_path = work.path().join("loop.json");
+    let fail_raw = work.path().join("fail.raw");
+    let pass_raw = work.path().join("pass.raw");
+    fs::write(&case_path, settings("loop").to_string()).unwrap();
+    fs::write(&fail_raw, capture(2., 16, Fault::None, false)).unwrap();
+    fs::write(&pass_raw, capture(1., 16, Fault::None, false)).unwrap();
+
+    let case_str = case_path.to_str().unwrap();
+    let fail_str = fail_raw.to_str().unwrap();
+    let pass_str = pass_raw.to_str().unwrap();
+    let lab_str = lab.path().to_str().unwrap();
+
+    // Plain analyze without lab flags stays 100% backward compatible.
+    let plain = run_vlab(&["analyze", pass_str, case_str], true);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let plain_json: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert_eq!(plain_json["passed"], true);
+    assert!(plain_json.get("lab_blocked").is_none());
+    assert!(plain_json.get("lab_screen").is_none());
+    assert!(plain_json.get("lab_log").is_none());
+
+    // Log a failing trace in-process with PATH completely removed (zero Python).
+    let logged = run_vlab(
+        &[
+            "analyze",
+            fail_str,
+            case_str,
+            "--log-lab",
+            lab_str,
+            "--run-id",
+            "vlab-loop-fail",
+        ],
+        true,
+    );
+    assert_eq!(logged.status.code(), Some(1), "{logged:?}");
+    let logged_json: Value = serde_json::from_slice(&logged.stdout).unwrap();
+    assert_eq!(logged_json["passed"], false);
+    assert_eq!(logged_json["lab_log"]["run_id"], "vlab-loop-fail");
+    assert_eq!(logged_json["lab_log"]["verdict"], "FAIL");
+
+    // Subsequent screen and analyze --lab-root automatically block (exit 1) without PATH.
+    let screened = run_vlab(&["screen", case_str, "--lab-root", lab_str], true);
+    assert_eq!(screened.status.code(), Some(1), "{screened:?}");
+    let screened_json: Value = serde_json::from_slice(&screened.stdout).unwrap();
+    assert_eq!(screened_json["passed"], false);
+    assert_eq!(screened_json["blocked"], true);
+    assert_eq!(screened_json["failed_runs"][0]["run_id"], "vlab-loop-fail");
+
+    let blocked = run_vlab(
+        &["analyze", pass_str, case_str, "--lab-root", lab_str],
+        true,
+    );
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    let blocked_json: Value = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert_eq!(blocked_json["passed"], false);
+    assert_eq!(blocked_json["lab_blocked"], true);
+    assert_eq!(blocked_json["lab_screen"]["blocked"], true);
+
+    // --allow-blocked permits analysis and returns the measured verdict.
+    let allowed = run_vlab(
+        &[
+            "analyze",
+            pass_str,
+            case_str,
+            "--lab-root",
+            lab_str,
+            "--allow-blocked",
+        ],
+        true,
+    );
+    assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+    let allowed_json: Value = serde_json::from_slice(&allowed.stdout).unwrap();
+    assert_eq!(allowed_json["passed"], true);
+    assert_eq!(allowed_json["lab_blocked"], true);
+
+    // Logging over prior FAIL without --reopen-reason fails closed (exit 2).
+    let refused = run_vlab(
+        &[
+            "analyze",
+            pass_str,
+            case_str,
+            "--lab-root",
+            lab_str,
+            "--allow-blocked",
+            "--log-lab",
+            lab_str,
+            "--run-id",
+            "vlab-loop-pass",
+        ],
+        true,
+    );
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+
+    // Explicit meaningful --reopen-reason succeeds and records PASS.
+    let reopened = run_vlab(
+        &[
+            "analyze",
+            pass_str,
+            case_str,
+            "--lab-root",
+            lab_str,
+            "--allow-blocked",
+            "--log-lab",
+            lab_str,
+            "--run-id",
+            "vlab-loop-pass",
+            "--reopen-reason",
+            "Corrected battery scale and re-verified energy closure",
+        ],
+        true,
+    );
+    assert_eq!(reopened.status.code(), Some(0), "{reopened:?}");
+    let reopened_json: Value = serde_json::from_slice(&reopened.stdout).unwrap();
+    assert_eq!(reopened_json["passed"], true);
+    assert_eq!(reopened_json["lab_log"]["verdict"], "PASS");
+}
+
+#[test]
+fn malformed_duplicate_and_dangling_lab_flags_exit_two() {
+    let work = TempDir::new("bad-flags");
+    let lab = TempDir::new("bad-flags-lab");
+    let case_path = work.path().join("c.json");
+    let raw_path = work.path().join("c.raw");
+    fs::write(&case_path, settings("bad").to_string()).unwrap();
+    fs::write(&raw_path, capture(1., 16, Fault::None, false)).unwrap();
+    let c = case_path.to_str().unwrap();
+    let r = raw_path.to_str().unwrap();
+    let l = lab.path().to_str().unwrap();
+
+    for args in [
+        vec!["screen"],
+        vec!["screen", c],
+        vec!["screen", c, "--lab-root"],
+        vec!["screen", c, "--lab-root="],
+        vec!["screen", c, "--lab-root", l, "--lab-root", l],
+        vec!["screen", c, "extra", "--lab-root", l],
+        vec!["screen", c, "--lab-root", l, "--bogus"],
+        vec!["analyze", r, c, "--lab-root"],
+        vec!["analyze", r, c, "--lab-root", "--allow-blocked"],
+        vec!["analyze", r, c, "--allow-blocked"],
+        vec!["analyze", r, c, "--run-id", "x"],
+        vec![
+            "analyze",
+            r,
+            c,
+            "--reopen-reason",
+            "Valid reopen justification",
+        ],
+        vec!["analyze", r, c, "--lab-root", l, "--lab-root", l],
+        vec!["analyze", r, c, "--log-lab", l, "--log-lab", l],
+        vec![
+            "analyze",
+            r,
+            c,
+            "--lab-root",
+            l,
+            "--allow-blocked",
+            "--allow-blocked",
+        ],
+        vec!["analyze", r, c, "--lab-root", l, "--allow-blocked=true"],
+        vec![
+            "analyze",
+            r,
+            c,
+            "--log-lab",
+            l,
+            "--run-id",
+            "a",
+            "--run-id",
+            "b",
+        ],
+        vec![
+            "analyze",
+            r,
+            c,
+            "--log-lab",
+            l,
+            "--reopen-reason",
+            "Reason one verified",
+            "--reopen-reason",
+            "Reason two verified",
+        ],
+        vec!["analyze", r, c, "--unknown"],
+        vec!["analyze", r, c, "extra"],
+    ] {
+        let out = run_vlab(&args, true);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+}

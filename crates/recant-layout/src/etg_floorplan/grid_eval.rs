@@ -1,4 +1,4 @@
-#![doc = "ASAP7 grid validation, fabric-legality checks, deterministic static packing, and exact ETG/HPWL/channel-demand evaluation."]
+#![doc = "ASAP7 grid validation, fabric-legality checks, and exact ETG/HPWL/channel-demand evaluation."]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,15 +235,12 @@ impl<'a> Problem<'a> {
             }
         }
         for (he, members) in self.spec.hyperedges.iter().zip(&self.edges) {
-            let min_t = members.iter().map(|&i| sites[i].tier).min().unwrap();
-            let max_t = members.iter().map(|&i| sites[i].tier).max().unwrap();
+            let src_t = sites[members[0]].tier;
             if he.link.is_vertical_3d() {
-                if min_t == max_t {
-                    return Err(EtgError::FabricConflict(
-                        "hybrid_bond_requires_distinct_tiers",
-                    ));
+                if members[1..].iter().any(|&sink| sites[sink].tier == src_t) {
+                    return Err(EtgError::TierConflict);
                 }
-            } else if min_t != max_t {
+            } else if members[1..].iter().any(|&sink| sites[sink].tier != src_t) {
                 return Err(EtgError::FabricConflict("planar_link_cannot_cross_tiers"));
             }
         }
@@ -292,7 +289,7 @@ impl<'a> Problem<'a> {
             let planar_perim = hull_perimeter(&pts)?;
             let vertical_span_um = f64::from(max_t - min_t) * tier_h;
             let vertical_bit_um = vertical_span_um * f64::from(he.bit_width);
-            let etg = 0.5 * planar_perim * f64::from(he.bit_width) + vertical_bit_um;
+            let etg = 0.5 * (planar_perim + 2.0 * vertical_span_um) * f64::from(he.bit_width);
             let hpwl = hpwl_bit_um(&pts, he.bit_width)? + vertical_bit_um;
             let s1 = single_axis_span_bit_um(&pts, he.bit_width)? + vertical_bit_um;
             if !etg.is_finite() || !hpwl.is_finite() || !s1.is_finite() {

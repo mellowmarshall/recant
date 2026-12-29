@@ -1,7 +1,5 @@
 #![doc = "Row-major R4LAL systolic MAC array graphs and exact-capacity Edition 2028 `spatial_floorplan` hypergraph lifting."]
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::spatial_floorplan::{self, FloorplanSpec};
 use crate::spatial_links::SpatialLinkType;
 
@@ -102,30 +100,15 @@ pub fn from_spatial_floorplan_spec(name: &str, spec: &FloorplanSpec) -> Hypergra
         })
         .collect();
 
-    let mut by_src: BTreeMap<(String, SpatialLinkType), (BTreeSet<String>, u16)> = BTreeMap::new();
-    for net in &spec.nets {
-        let entry = by_src
-            .entry((net.src.clone(), net.link))
-            .or_insert_with(|| {
-                let mut set = BTreeSet::new();
-                set.insert(net.src.clone());
-                (set, net.bus_width)
-            });
-        entry.0.insert(net.dst.clone());
-        entry.1 = entry.1.max(net.bus_width);
-    }
-    let hyperedges: Vec<Hyperedge> = by_src
-        .into_iter()
-        .map(|((src, link), (set, bus_width))| Hyperedge {
-            id: format!("fanout_{src}_{}", link.as_str()),
-            kind: if set.len() >= 3 {
-                HyperedgeKind::Fanout
-            } else {
-                HyperedgeKind::Datapath
-            },
-            terminals: set.into_iter().collect(),
-            bit_width: bus_width,
-            link,
+    let hyperedges: Vec<Hyperedge> = spec
+        .nets
+        .iter()
+        .map(|net| Hyperedge {
+            id: net.id.clone(),
+            terminals: vec![net.src.clone(), net.dst.clone()],
+            bit_width: net.bus_width,
+            kind: HyperedgeKind::Datapath,
+            link: net.link,
         })
         .collect();
 
@@ -160,8 +143,8 @@ pub fn hybrid_3d_8_hypergraph() -> HypergraphSpec {
         id: "tier_bcast_bus".into(),
         terminals: vec![
             "island_0".into(),
-            "island_2".into(),
             "island_4".into(),
+            "island_5".into(),
             "island_7".into(),
         ],
         bit_width: 32,

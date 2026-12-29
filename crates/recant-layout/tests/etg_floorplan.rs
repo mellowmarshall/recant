@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use recant_layout::etg_floorplan::*;
-use recant_layout::spatial_floorplan;
+use recant_layout::spatial_floorplan::{self, FloorplanSpec, FloorplanWeights, IslandBox, Net};
 use recant_layout::spatial_links::{SpatialLinkType, TierCoord};
 
 fn close(actual: f64, expected: f64, tol: f64) {
@@ -277,11 +277,27 @@ fn placement_validation_enforces_fabric_legality_and_geometric_bounds() {
 
     assert_eq!(
         verify_placement(&base_spec(SpatialLinkType::HybridBond), &same_tier),
-        Err(EtgError::FabricConflict(
-            "hybrid_bond_requires_distinct_tiers"
-        ))
+        Err(EtgError::TierConflict)
     );
     assert!(verify_placement(&base_spec(SpatialLinkType::HybridBond), &cross_tier).is_ok());
+
+    let mut fanout_hb = base_spec(SpatialLinkType::HybridBond);
+    fanout_hb.macros.push(MacroNode {
+        id: "c".into(),
+        width_um: 40.0,
+        height_um: 40.0,
+        fixed_tier: None,
+    });
+    fanout_hb.hyperedges[0].terminals = vec!["a".into(), "b".into(), "c".into()];
+    let fanout_010 = BTreeMap::from([
+        ("a".into(), TierCoord::new(0, 0.0, 0.0)),
+        ("b".into(), TierCoord::new(1, 0.0, 0.0)),
+        ("c".into(), TierCoord::new(0, 60.0, 0.0)),
+    ]);
+    assert_eq!(
+        verify_placement(&fanout_hb, &fanout_010),
+        Err(EtgError::TierConflict)
+    );
 
     for planar in [
         SpatialLinkType::SyncWire,
@@ -387,7 +403,7 @@ fn canonical_suite_and_spatial_floorplan_integration_are_deterministic() {
     );
 
     let mut h3d_prov = hybrid_3d_8_hypergraph();
-    h3d_prov.track_capacity = 256;
+    h3d_prov.track_capacity = 288;
     let h3d_ok = analyze_packed_spec(&h3d_prov).unwrap();
     assert!(h3d_ok.atg_summary.all_pass);
 
@@ -400,4 +416,108 @@ fn canonical_suite_and_spatial_floorplan_integration_are_deterministic() {
         assert_eq!(eval.track_capacity, raw.track_capacity);
         assert!(eval.evaluation.metrics.total_etg_bit_um > 0.0);
     }
+}
+
+#[test]
+fn surgical_regressions_parallel_nets_chain_simd_width_and_pinned_2color() {
+    let make_fp = |tiers: u8, cap: u32, link: SpatialLinkType, width: u16| FloorplanSpec {
+        die_width_um: 200.0,
+        die_height_um: 200.0,
+        tiers,
+        tiles_per_axis: 4,
+        track_capacity: cap,
+        islands: vec![
+            IslandBox {
+                id: "i0".into(),
+                width_um: 40.0,
+                height_um: 40.0,
+                power_mw: 10.0,
+                fixed_tier: Some(0),
+            },
+            IslandBox {
+                id: "i1".into(),
+                width_um: 40.0,
+                height_um: 40.0,
+                power_mw: 10.0,
+                fixed_tier: Some(tiers - 1),
+            },
+        ],
+        nets: vec![
+            Net {
+                id: "p0".into(),
+                src: "i0".into(),
+                dst: "i1".into(),
+                link,
+                weight: 1.0,
+                bus_width: width,
+            },
+            Net {
+                id: "p1".into(),
+                src: "i0".into(),
+                dst: "i1".into(),
+                link,
+                weight: 1.0,
+                bus_width: width,
+            },
+        ],
+        weights: FloorplanWeights::default(),
+        iterations: 16,
+        seed: 1,
+    };
+    let zero_atg = |s: &mut HypergraphSpec| {
+        s.atg_quant = QuantizationSpec {
+            total_bits: 16,
+            dropped_lsb_bits: 0.0,
+        };
+        s.atg_rns = RnsModuli {
+            full_moduli: vec![7, 11],
+            retained_moduli: vec![7, 11],
+        };
+    };
+
+    let mut par =
+        from_spatial_floorplan_spec("par_sync", &make_fp(1, 32, SpatialLinkType::SyncWire, 32));
+    zero_atg(&mut par);
+    assert_eq!(par.hyperedges.len(), 2);
+    let par_res = analyze_packed_spec(&par).unwrap();
+    assert_eq!(par_res.evaluation.metrics.peak_tracks, 64);
+    assert!(!par_res.atg_summary.all_pass && par_res.atg_summary.wire_violations == 2);
+
+    let mut hb =
+        from_spatial_floorplan_spec("par_hb", &make_fp(2, 64, SpatialLinkType::HybridBond, 64));
+    zero_atg(&mut hb);
+    let stacked = BTreeMap::from([
+        ("i0".into(), TierCoord::new(0, 0.0, 0.0)),
+        ("i1".into(), TierCoord::new(1, 0.0, 0.0)),
+    ]);
+    let hb_res = analyze_placement(&hb, &stacked).unwrap();
+    assert_eq!(hb_res.evaluation.metrics.peak_tracks, 128);
+    assert!(!hb_res.atg_summary.all_pass && hb_res.atg_summary.wire_violations == 2);
+    hb.track_capacity = 128;
+    assert!(
+        analyze_placement(&hb, &stacked)
+            .unwrap()
+            .atg_summary
+            .all_pass
+    );
+
+    let b128 = from_lal2_chain("bcast_128", BCAST_MUX4_CHAIN, 128).unwrap();
+    assert!(b128.hyperedges.iter().all(|h| h.bit_width == 128));
+    let b128_res = analyze_packed_spec(&b128).unwrap();
+    assert_eq!(b128_res.evaluation.metrics.peak_tracks, 1_024);
+    assert!(!b128_res.atg_summary.all_pass && b128_res.atg_summary.wire_violations > 0);
+    assert_eq!(
+        from_lal2_chain("bcast_ovf", BCAST_MUX4_CHAIN, 65_537),
+        Err(EtgError::Invalid("simd_copies_overflow"))
+    );
+
+    let mut pin4 = hybrid_3d_8_hypergraph();
+    for m in &mut pin4.macros {
+        m.fixed_tier = None;
+    }
+    pin4.macros[4].fixed_tier = Some(0);
+    let origins = pack_legal_placement(&pin4).unwrap();
+    assert_eq!(origins["island_4"].tier, 0);
+    assert_eq!(origins["island_0"].tier, 1);
+    assert!(analyze_placement(&pin4, &origins).is_ok());
 }

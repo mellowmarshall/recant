@@ -11,9 +11,7 @@ fn solve_legal_tiers(p: &Problem<'_>) -> Result<Vec<u8>> {
     let n = p.sizes.len();
     if p.spec.tiers == 1 {
         if p.spec.hyperedges.iter().any(|h| h.link.is_vertical_3d()) {
-            return Err(EtgError::FabricConflict(
-                "hybrid_bond_requires_distinct_tiers",
-            ));
+            return Err(EtgError::TierConflict);
         }
         return Ok(vec![0; n]);
     }
@@ -60,21 +58,23 @@ fn solve_legal_tiers(p: &Problem<'_>) -> Result<Vec<u8>> {
     }
     let mut opp: Vec<Vec<usize>> = vec![Vec::new(); c_cnt];
     for (he, members) in p.spec.hyperedges.iter().zip(&p.edges) {
-        if he.link.is_vertical_3d() && members.len() == 2 {
+        if he.link.is_vertical_3d() {
             let ca = comp_id[members[0]];
-            let cb = comp_id[members[1]];
-            if ca == cb {
-                return Err(EtgError::FabricConflict(
-                    "hybrid_bond_requires_distinct_tiers",
-                ));
+            for &sink in &members[1..] {
+                let cb = comp_id[sink];
+                if ca == cb {
+                    return Err(EtgError::TierConflict);
+                }
+                opp[ca].push(cb);
+                opp[cb].push(ca);
             }
-            opp[ca].push(cb);
-            opp[cb].push(ca);
         }
     }
     let mut color: Vec<Option<u8>> = vec![None; c_cnt];
     let mut tier_area = [0_i128; 2];
-    for start in 0..c_cnt {
+    let mut order: Vec<usize> = (0..c_cnt).collect();
+    order.sort_by_key(|&c| (comp_pin[c].is_none(), c));
+    for start in order {
         if color[start].is_some() {
             continue;
         }

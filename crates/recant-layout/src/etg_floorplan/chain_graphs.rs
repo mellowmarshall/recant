@@ -35,6 +35,8 @@ pub fn from_lal2_chain(name: &str, chain_text: &str, simd_copies: usize) -> Resu
     if name.trim().is_empty() || simd_copies == 0 {
         return Err(EtgError::Invalid("chain_spec_args"));
     }
+    let bit_width =
+        u16::try_from(simd_copies).map_err(|_| EtgError::Invalid("simd_copies_overflow"))?;
     let chain: Chain =
         lal2_chain_text::parse(chain_text).map_err(|_| EtgError::Invalid("chain_parse"))?;
     chain
@@ -111,7 +113,7 @@ pub fn from_lal2_chain(name: &str, chain_text: &str, simd_copies: usize) -> Resu
         hyperedges.push(Hyperedge {
             id: format!("net_{sig_name}"),
             terminals: set.into_iter().collect(),
-            bit_width: (simd_copies as u16).min(64),
+            bit_width,
             kind,
             link: SpatialLinkType::SyncWire,
         });

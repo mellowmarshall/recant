@@ -177,12 +177,13 @@ pub fn analyze_placement(
     let mut atg_inputs = Vec::with_capacity(evaluation.nets.len());
     for net in &evaluation.nets {
         let effective_perimeter_um = net.planar_perimeter_um + 2.0 * net.vertical_span_um;
-        if !effective_perimeter_um.is_finite() {
+        let total_etg = 0.5 * effective_perimeter_um * f64::from(net.bit_width);
+        if !effective_perimeter_um.is_finite() || !total_etg.is_finite() {
             return Err(EtgError::NonFinite);
         }
         let peak_demand = net.peak_channel_demand_tracks.max(1);
         let avail_ratio = (f64::from(spec.track_capacity) / f64::from(peak_demand)).min(1.0);
-        let provisioned = net.etg_bit_um * avail_ratio;
+        let provisioned = total_etg * avail_ratio;
         if !provisioned.is_finite() {
             return Err(EtgError::NonFinite);
         }

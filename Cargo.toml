@@ -78,3 +78,6 @@ opt-level = 3
 
 [profile.dev.package.recant-em3d]
 opt-level = 3
+
+[profile.dev.package.recant-packings]
+opt-level = 3

@@ -124,13 +124,37 @@ fn edge_cost(dx: f64, span: f64) -> f64 {
     dx * (1.0 + dx / span)
 }
 
+fn total_cost(order: &[usize], adj: &Adj) -> f64 {
+    let m = order.len();
+    let span = (m as f64).max(1.0);
+    let mut pos = vec![usize::MAX; adj.len()];
+    for (p, &u) in order.iter().enumerate() {
+        pos[u] = p;
+    }
+    let mut cost = 0.0;
+    for &u in order {
+        let pu = pos[u];
+        for &(v, w) in &adj[u] {
+            if u < v && pos[v] != usize::MAX {
+                cost += w * edge_cost(pu.abs_diff(pos[v]) as f64, span);
+            }
+        }
+    }
+    cost
+}
+
 fn polish(order: &mut Vec<usize>, adj: &Adj) {
     let m = order.len();
+    if m <= 1 {
+        return;
+    }
     let span = (m as f64).max(1.0);
     let mut pos = vec![0usize; adj.len()];
     for (p, &u) in order.iter().enumerate() {
         pos[u] = p;
     }
+    let mut best_cost = total_cost(order, adj);
+    let mut best_order = order.clone();
     for _ in 0..POLISH_PASSES {
         let mut moved = false;
         for idx in 0..m {
@@ -156,11 +180,11 @@ fn polish(order: &mut Vec<usize>, adj: &Adj) {
                     .sum()
             };
             let mut best_slot = cur_pos;
-            let mut best_cost = eval(cur_pos);
+            let mut best_local = eval(cur_pos);
             for slot in 0..m {
                 let c = eval(slot);
-                if c + 1e-9 < best_cost {
-                    best_cost = c;
+                if c + 1e-9 < best_local {
+                    best_local = c;
                     best_slot = slot;
                 }
             }
@@ -175,9 +199,17 @@ fn polish(order: &mut Vec<usize>, adj: &Adj) {
                 moved = true;
             }
         }
+        let pass_cost = total_cost(order, adj);
+        if pass_cost < best_cost {
+            best_cost = pass_cost;
+            best_order.clone_from(order);
+        }
         if !moved {
             break;
         }
+    }
+    if total_cost(order, adj) > best_cost {
+        *order = best_order;
     }
 }
 
@@ -218,5 +250,102 @@ mod tests {
             .max()
             .unwrap();
         assert_eq!(max_span, 1, "order {ord:?} did not linearize path");
+    }
+
+    #[test]
+    fn polish_restores_best_order_on_four_node_drift_graph() {
+        let mut adj: Adj = vec![Vec::new(); 4];
+        for (a, b, w) in [(0, 2, 2.0), (1, 2, 1.0), (1, 3, 3.0), (2, 3, 3.0)] {
+            adj[a].push((b, w));
+            adj[b].push((a, w));
+        }
+        let mut ord = vec![0, 1, 2, 3];
+        let before = total_cost(&ord, &adj);
+        assert!((before - 20.0).abs() < 1e-12, "start cost was {before}");
+        polish(&mut ord, &adj);
+        let after = total_cost(&ord, &adj);
+        assert!(
+            (after - 13.0).abs() < 1e-12,
+            "expected monotonic best-order cost 13.0, got {after} for {ord:?}"
+        );
+        let mut sorted = ord.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn polish_is_monotonically_non_worsening_on_random_and_degenerate_graphs() {
+        // Degenerate cases: empty, singleton, edgeless, disconnected subsets.
+        for n in [0usize, 1, 2, 6] {
+            let adj: Adj = vec![Vec::new(); n];
+            let mut ord: Vec<usize> = (0..n).collect();
+            let before = total_cost(&ord, &adj);
+            polish(&mut ord, &adj);
+            let after = total_cost(&ord, &adj);
+            assert!(
+                after <= before + 1e-12,
+                "edgeless n={n}: {after} > {before}"
+            );
+            let mut sorted = ord.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, (0..n).collect::<Vec<_>>());
+        }
+
+        // Disconnected 2-component graph polished as a whole.
+        {
+            let mut adj: Adj = vec![Vec::new(); 8];
+            for (a, b, w) in [(0, 2, 3.0), (2, 4, 1.5), (1, 5, 2.0), (5, 7, 4.0)] {
+                adj[a].push((b, w));
+                adj[b].push((a, w));
+            }
+            let mut ord = vec![0, 1, 2, 3, 4, 5, 6, 7];
+            let before = total_cost(&ord, &adj);
+            polish(&mut ord, &adj);
+            let after = total_cost(&ord, &adj);
+            assert!(
+                after <= before + 1e-12,
+                "disconnected graph worsened: {after} > {before}"
+            );
+        }
+
+        // 32 deterministic seeded sparse and dense weighted graphs.
+        let mut state: u64 = 0x517c_c1b7_2722_0a95;
+        let mut next_u64 = || -> u64 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+
+        for case in 0..32usize {
+            let n = 6 + (case % 15);
+            let dense = case % 2 == 1;
+            let threshold = if dense { 65 } else { 28 };
+            let mut adj: Adj = vec![Vec::new(); n];
+            for u in 0..n {
+                for v in (u + 1)..n {
+                    if (next_u64() % 100) < threshold {
+                        let w = 0.25 + ((next_u64() % 40) as f64) * 0.25;
+                        adj[u].push((v, w));
+                        adj[v].push((u, w));
+                    }
+                }
+            }
+            let mut ord: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                let j = (next_u64() as usize) % (i + 1);
+                ord.swap(i, j);
+            }
+            let before = total_cost(&ord, &adj);
+            polish(&mut ord, &adj);
+            let after = total_cost(&ord, &adj);
+            assert!(
+                after <= before + 1e-12,
+                "case {case} (n={n}, dense={dense}) worsened: {after} > {before}"
+            );
+            let mut sorted = ord.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, (0..n).collect::<Vec<_>>());
+        }
     }
 }

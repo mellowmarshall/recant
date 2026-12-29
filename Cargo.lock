@@ -546,6 +546,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-packings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "recant-pss"
 version = "0.1.0"
 dependencies = [

@@ -29,7 +29,14 @@ impl Island {
 pub(crate) fn tap(body: &mut String, dst: &str, x: &str, weight: i32) {
     if weight != 0 {
         let op = if weight < 0 { "-=" } else { "+=" };
-        let _ = writeln!(body, "{dst} {op} {x} * {}", weight.unsigned_abs());
+        match weight.unsigned_abs() {
+            1 => {
+                let _ = writeln!(body, "{dst} {op} {x}");
+            }
+            magnitude => {
+                let _ = writeln!(body, "{dst} {op} {x} * {magnitude}");
+            }
+        }
     }
 }
 
@@ -63,4 +70,74 @@ pub(super) fn couple(body: &mut String, dst: &str, delta: &str) {
         body,
         "if {x} <$ -128 {{ {dst} += 256 }} fi ({d} <$ 0) && ({x} >$ (127 + {d}))"
     );
+}
+
+#[test]
+fn signed_taps_match_exact_linear_in_both_directions() {
+    use crate::linear::{LinearLayer, LinearRequant, emit_layers, eval_layer};
+    use crate::spatial_map::Arch;
+    use recant_backend::exec::Outcome;
+    use recant_emu::machine::Dir;
+    use recant_mir::{lower, wf};
+
+    let layer = LinearLayer {
+        w: vec![-128, -2, -1, 0, 1, 2, 127],
+        k: 1,
+        n: 7,
+        tokens: 1,
+        bias: vec![0; 7],
+        za: 0,
+        zw: 0,
+        zy: 0,
+        requant: LinearRequant::Exact,
+    };
+    let dense = emit_layers(std::slice::from_ref(&layer), false).unwrap();
+    let mut island = Island::default();
+    island.scalar("x");
+    let mut body = String::new();
+    for (dst, w) in island
+        .tensor("y", layer.n + 1)
+        .iter()
+        .zip(layer.w.iter().copied().chain([i32::MIN]))
+    {
+        tap(&mut body, dst, "x", w);
+    }
+    island.function("project", &body);
+    let mut spatial = String::from("edition \"2028\"\n");
+    island.render(&mut spatial, "Linear", Arch::TwoLal);
+    spatial.push_str("fn main() { cant Linear::project() }\n");
+    let compile = |src: &str, words| {
+        let m = lower::lower(&recant_syntax::parse_checked(src).unwrap()).unwrap();
+        recant_backend::compile_mem(&wf::check(&m).unwrap(), words).unwrap()
+    };
+    let linear = compile(&dense.source, dense.rom.words.len() as u32);
+    let taps = compile(&spatial, 0);
+    for x in (-128..=127).chain([i32::MIN, i32::MIN + 1, i32::MAX]) {
+        let y = eval_layer(&layer, &[x]);
+        let products = layer
+            .w
+            .iter()
+            .map(|w| w.wrapping_mul(x))
+            .collect::<Vec<_>>();
+        assert_eq!(y, products);
+        let start = dense.layout.store(&[x], &dense.rom);
+        let mut end = start.clone();
+        for (slot, &v) in end[dense.layout.output.clone()].iter_mut().zip(&y) {
+            *slot = v as u32;
+        }
+        let mut initial = vec![0; layer.n + 2];
+        initial[0] = x as u32;
+        let mut expected = vec![x as u32];
+        expected.extend(y.iter().map(|&v| v as u32));
+        expected.push(i32::MIN.wrapping_mul(x) as u32);
+        for (code, before, after) in [(&linear, start, end), (&taps, initial, expected)] {
+            let run = |words: &[u32], dir| match code.run(code.load(words, dir), 100_000) {
+                Outcome::Done(v) => v,
+                other => panic!("{other:?}"),
+            };
+            let forward = run(&before, Dir::Forward);
+            assert_eq!(forward, after, "x = {x}");
+            assert_eq!(run(&forward, Dir::Backward), before);
+        }
+    }
 }

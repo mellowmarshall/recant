@@ -88,10 +88,11 @@ fn matrix(body: &mut String, l: &LinearLayer, src: &[String], dst: &[String], ba
             let y = &dst[token * l.n + j];
             let _ = writeln!(body, "{y} += {}", b as u32);
             for (i, x) in row.iter().enumerate() {
-                if bank && j == 0 && i == 0 {
+                let weight = weights[j * l.k + i];
+                if bank && j == 0 && i == 0 && weight.unsigned_abs() > 1 {
                     let _ = writeln!(body, "{y} += {x} * parameter");
                 } else {
-                    tap(body, y, x, weights[j * l.k + i]);
+                    tap(body, y, x, weight);
                 }
             }
         }

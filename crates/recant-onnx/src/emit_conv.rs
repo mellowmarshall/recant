@@ -36,13 +36,26 @@ pub(crate) fn write_mac(
 ) {
     pw.stmt(format_args!("acc ^= m[{}]", b.b as usize + j));
     layer.for_each_tap(j, |i, t| {
-        if w[t] != 0 {
-            let a = b.w as usize + t;
-            let x = &ins[i];
-            let out = pw.next_stmt();
-            let _ = write!(out, "t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]");
+        let a = b.w as usize + t;
+        if layer.conv.is_some() {
+            write_folded_tap(pw, &ins[i], a, w[t]);
+        } else if w[t] != 0 {
+            write_rom_tap(pw, &ins[i], a);
         }
     });
+}
+
+pub(crate) fn write_folded_tap(pw: &mut ProcWriter<'_>, x: &str, a: usize, weight: u32) {
+    match weight {
+        0 => {}
+        1 => pw.stmt(format_args!("acc += {x}")),
+        u32::MAX => pw.stmt(format_args!("acc -= {x}")),
+        _ => write_rom_tap(pw, x, a),
+    }
+}
+
+fn write_rom_tap(pw: &mut ProcWriter<'_>, x: &str, a: usize) {
+    pw.stmt(format_args!("t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]"));
 }
 
 fn write_cond(out: &mut String, v: &[&str], i: usize) {

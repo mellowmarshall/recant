@@ -2,11 +2,11 @@
 
 use crate::ImportError;
 use crate::emit::{Bases, Layout, MAX_ROM_WORDS, ProcWriter, Rom, write_requant};
+use crate::emit_conv::write_folded_tap;
 use crate::linear::{LinearLayer, LinearProgram, LinearRequant};
 use crate::qparams::refuse;
 use crate::requant::{QMAX, QMIN, requant, thresholds_by};
 use crate::tensor::MAX_ELEMENTS;
-use std::fmt::Write;
 
 pub(crate) const MAX_EMIT_OPS: usize = 65_536;
 
@@ -163,12 +163,7 @@ pub(crate) fn write_dense_mac(
 ) {
     pw.stmt(format_args!("acc ^= m[{b_addr}]"));
     for i in 0..k {
-        if row_w[i] != 0 {
-            let a = w_base as usize + i;
-            let x = &ins[i];
-            let dst = pw.next_stmt();
-            let _ = write!(dst, "t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]");
-        }
+        write_folded_tap(pw, &ins[i], w_base as usize + i, row_w[i]);
     }
 }
 

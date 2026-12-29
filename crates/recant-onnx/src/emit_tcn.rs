@@ -262,8 +262,8 @@ fn write_tap(
 ) {
     if let Some(bank) = bank {
         bank.write_tap(pw, x, a, weight);
-    } else if weight != 0 {
-        pw.stmt(format_args!("t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]"));
+    } else {
+        crate::emit_conv::write_folded_tap(pw, x, a, weight);
     }
 }
 

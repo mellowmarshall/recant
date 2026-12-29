@@ -31,11 +31,15 @@ tier1_guard() { # CORES
   echo "$secs"
 }
 
+packing_tests() {
+  runlog --ci-suite packings -- timeout -k 15 360 python3 -B -W error -m unittest discover -s scripts/packings -t .
+}
+
 ci() (
   local rc=0 ci_data_root tools work manifest cores build_jobs=4
   local t1_workers=2 t1_threads=2 t1_helpers=2 t2_workers=2 t2_threads=2 t3_shard_budget=2
   local t1_guard ci_target="" budget_lines bk bv
-  local sel_json sel_suites sel_packages sel_targets suite need_t1=0 need_t2=0 need_t3=0 overlap_t1_t2=0
+  local sel_json sel_suites sel_packages sel_targets suite need_packings=0 need_t1=0 need_t2=0 need_t3=0 overlap_t1_t2=0
   local setup_log setup_pid="" setup_rc=0
   local shard_pids=()
   local pkg_args=() budget_args=()
@@ -66,6 +70,7 @@ if isinstance(tgts, dict) and tgts:
     print(json.dumps(tgts, separators=(",", ":")))' "$sel_json") || return $?
   while IFS= read -r suite; do
     case "$suite" in
+      packings) need_packings=1 ;;
       tier1-*) need_t1=1 ;;
       tier2-*) need_t2=1 ;;
       tier3-*) need_t3=1 ;;
@@ -239,6 +244,10 @@ for p in meta.get("packages", []):
   # in one phase so 1-test Tier 2 targets (e.g. cli_selfhost) do not serialize
   # behind Tier 1 or trip the parallel-execution judge (#2668).
   shard_pids=()
+  if [ "$need_packings" -eq 1 ]; then
+    packing_tests &
+    shard_pids+=("$!")
+  fi
   if [ "$need_t1" -eq 1 ]; then
     runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" --shard 0/2 "${pkg_args[@]}" &
     shard_pids+=("$!")

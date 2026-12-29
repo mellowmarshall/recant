@@ -1,17 +1,23 @@
+use super::CoilSource;
 use crate::{
     Circuit, Result, circuit,
     corners::{Bank, CORNERS},
     discover, parity, search, shooting,
     sizing::BASE,
 };
+use recant_lab::RetryScreen;
+use serde_json::Value;
 use std::path::Path;
 
 pub(super) const STEPS: usize = 576;
 pub(super) const PHASE_LIMIT_DEG: f64 = 5.;
 
-#[doc = "Static GF180 Q2 control at 1.9 V. Each row gives TT, SS, FF in fJ per clock."]
-#[doc = "ngspice 45.2 integrated signed VDD and clock work over nine clocks (18 Fredkin"]
-#[doc = "operations) with 5 fF loads, 0.2% period edges and 54 checked output samples."]
+#[doc = "Existing 2-word 140-MOS static GF180 Q2 Fredkin control (6 flip-flops) at 1.9 V."]
+#[doc = "Each row gives TT, SS, FF in fJ per clock. ngspice 45.2 integrated signed VDD and"]
+#[doc = "clock work over nine clocks (18 Fredkin operations) with 5 fF loads, 0.2% period"]
+#[doc = "edges and 54 checked output samples. Reported core_tank_advantage_x / system_advantage_x"]
+#[doc = "compares this control against core plus resonant tank losses only, excluding oscillator"]
+#[doc = "driver and clock-tree distribution."]
 const CMOS: [(f64, [f64; 3]); 4] = [
     (1e6, [873.754046, 842.884056, 983.211043]),
     (10e6, [872.885611, 846.929411, 938.448922]),
@@ -48,17 +54,63 @@ pub(super) struct Core {
     pub tellegen_pct: f64,
 }
 
-pub(super) fn screen(root: &Path, hz: f64, lab_root: Option<&Path>) -> Result<Circuit> {
+fn codesign_params(cell: &Circuit, source: Option<&CoilSource>) -> Value {
+    let mut params = BASE.json();
+    params["pdk"] = "gf180".into();
+    params["circuit"] = "fredkin".into();
+    params["vdd_v"] = cell.vdd.into();
+    params["f_clk_hz"] = cell.hz.into();
+    params["f_hz"] = cell.hz.into();
+    if let Some(src) = source {
+        let (family, plane) = src.screen_labels();
+        params["family"] = family.into();
+        params["plane"] = plane.into();
+    }
+    params
+}
+
+fn any_corner_blocked(lab: &RetryScreen, mut params: Value) -> Result<bool> {
+    for corner in CORNERS {
+        params["corner"] = corner.name.into();
+        params["temp_c"] = corner.temp.into();
+        if lab
+            .blocked(&params)
+            .map_err(|e| format!("lab screening failed: {e:#}"))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn screen(
+    root: &Path,
+    hz: f64,
+    lab_root: Option<&Path>,
+) -> Result<(Circuit, Option<RetryScreen>)> {
     reference(hz)?;
     let mut cell = BASE.circuit(&circuit::fredkin(&[5], false))?;
     cell.hz = hz;
     let db = lab_root.map(|path| path.join("lab.db"));
-    if let Some(lab) = search::retry_screen(db.as_deref(), root)?
-        && search::blocked(&lab, BASE, "fredkin", &cell)?
+    let lab = search::retry_screen(db.as_deref(), root)?;
+    if let Some(lab) = &lab
+        && (search::blocked(lab, BASE, "fredkin", &cell)?
+            || any_corner_blocked(lab, codesign_params(&cell, None))?)
     {
         return Err("lab screening blocked baseline".into());
     }
-    Ok(cell)
+    Ok((cell, lab))
+}
+
+pub(super) fn point_blocked(
+    lab: Option<&RetryScreen>,
+    cell: &Circuit,
+    source: &CoilSource,
+) -> Result<bool> {
+    let Some(lab) = lab else {
+        return Ok(false);
+    };
+    any_corner_blocked(lab, codesign_params(cell, Some(source)))
 }
 
 #[doc = "Refer the settled rail capacitances to the tank side of each real tree resistor."]

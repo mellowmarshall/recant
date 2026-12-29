@@ -75,7 +75,7 @@ fn missing_lab_notice(root: &Path) -> Result<&'static str> {
             }
         }
     }
-    Ok("No workspace lab.db found. Discovery will skip lab retry screening.")
+    Ok("No workspace lab.db found. Proceeding without lab retry screening.")
 }
 
 pub(crate) fn retry_screen(db: Option<&Path>, root: &Path) -> Result<Option<RetryScreen>> {
@@ -125,7 +125,7 @@ fn only_absent_or_empty_mirrors_permit_skipping_screening() {
             .into_iter(),
     )
     .unwrap();
-    let notice = "No workspace lab.db found. Discovery will skip lab retry screening.";
+    let notice = "No workspace lab.db found. Proceeding without lab retry screening.";
     assert_eq!(missing_lab_notice(root).unwrap(), notice);
     for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
         let mirror = root.join(name);

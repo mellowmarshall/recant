@@ -84,7 +84,31 @@ impl Coil {
     }
 }
 
+fn family_name(family: Family) -> &'static str {
+    match family {
+        Family::Air => "Air",
+        Family::Pcb => "Pcb",
+        Family::Package => "Package",
+        Family::Chip => "Chip",
+    }
+}
+
+fn plane_name(plane: &ReferencePlane) -> &'static str {
+    match plane {
+        ReferencePlane::KeepOut => "keepout",
+        ReferencePlane::SolidCopper { .. } => "solid",
+    }
+}
+
 impl CoilSource {
+    pub(super) fn screen_labels(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Qualified { family, plane } => (family_name(*family), plane_name(plane)),
+            Self::Custom { geometry, plane } => (family_name(geometry.family), plane_name(plane)),
+            Self::CertifiedInterfaceB { .. } => ("InterfaceB", "keepout"),
+        }
+    }
+
     pub(super) fn json(&self) -> Value {
         let (kind, family, plane) = match self {
             Self::Qualified { family, plane } => ("qualified", *family, plane),

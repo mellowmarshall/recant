@@ -240,7 +240,7 @@ pub fn simulate(mut args: impl Iterator<Item = String>) -> std::result::Result<(
     let mut rest = args.peekable();
     match first.as_str() {
         "discover" => println!("{}", discover::cli(rest)?),
-        "codesign" if rest.peek().is_none_or(|s| s.starts_with("--")) => {
+        "codesign" if rest.peek().is_none_or(|s| s.starts_with('-')) => {
             println!("{}", codesign::cli(rest)?);
         }
         _ => {

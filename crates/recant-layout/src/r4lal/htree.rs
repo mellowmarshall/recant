@@ -144,7 +144,7 @@ fn draw_ballast(
     let top = t.at(f.dy - BALLAST_GAP_ROWS);
     let mut ends = [0; 4];
     let mut plates = Vec::new();
-    let mut limit = 0;
+    let mut limit = t.at(f.ring_left) + half;
     for (spine, s) in plan.spines.into_iter().enumerate() {
         let mut y1 = top;
         let (mut low_x, mut high_x) = (i64::MAX, i64::MIN);
@@ -333,8 +333,21 @@ mod tests {
         let (thin, wide) = ([2.0e-12; 4], [3.0e-12; 4]);
         let narrow = TreePlan::new(TreePlan::MIN_COLS, &[]).spines;
         assert_eq!(place(narrow, thin), Ok(8));
+        let ring_inner = format!(
+            "limit {:.2} um",
+            t.rules.um(t.at(2) + t.rules.htree_m5_w / 2)
+        );
+        assert_eq!(ring_inner, "limit 2.65 um");
         let e = place(narrow, wide).unwrap_err();
-        assert!(e.contains("spine 0") && e.contains("limit 0.00 um"), "{e}");
+        assert!(e.contains("spine 0") && e.contains(&ring_inner), "{e}");
+        let under_ring = place([21, 81], wide).unwrap_err();
+        assert!(
+            under_ring.contains("spine 0")
+                && under_ring.contains("starts at 2.19 um")
+                && under_ring.contains(&ring_inner),
+            "{under_ring}"
+        );
+        assert_eq!(place([22, 82], wide), Ok(8));
         assert_eq!(place([100, 160], wide), Ok(8));
         let e = place([100, 136], wide).unwrap_err();
         assert!(e.contains("spine 1"), "{e}");

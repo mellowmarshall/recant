@@ -121,12 +121,60 @@ fn check(kernel: &cases::Kernel, width: usize) {
 fn reversible_transformer() {
     for kernel in cases::kernels() {
         let widths: &[usize] = match kernel.name {
-            "lifting_rotary_mixer" | "bitlinear_ternary_schoolbook" => &[4, 8, 16],
+            "lifting_rotary_mixer" | "bitlinear_ternary_schoolbook" => &[2, 3, 4, 8, 16],
             "branchless_relu_clamp4" | "rev_transformer_microblock4" => &[4],
             _ => &[16],
         };
         for &width in widths {
             check(&kernel, width);
+        }
+    }
+}
+
+#[test]
+fn staged_useful_logic_ops_never_exceed_direct_across_all_widths() {
+    for kernel in cases::kernels() {
+        if !matches!(
+            kernel.name,
+            "lifting_rotary_mixer" | "bitlinear_ternary_schoolbook"
+        ) {
+            continue;
+        }
+        let m = recant_netlist::emit_rc::parse_module(&kernel.path, kernel.source).unwrap();
+        for width in 1..=16 {
+            let direct = synthesize_module(&m, width, &[]).unwrap();
+            let direct_net = lower_rev_circuit_r4lal(&direct, kernel.name).unwrap();
+            let staged = lower_module_r4lal(&m, width, &[]).unwrap();
+            assert!(staged.zero_garbage && staged.dirty_scratch_bits == 0);
+            assert!(
+                staged.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops,
+                "{} w={width}: staged ops {} > direct ops {}",
+                kernel.name,
+                staged.metrics.useful_logic_ops,
+                direct_net.metrics.useful_logic_ops
+            );
+            if width >= 2 {
+                assert!(
+                    staged.terminal_stage() < direct_net.terminal_stage(),
+                    "{} w={width}: staged stages {} >= direct stages {}",
+                    kernel.name,
+                    staged.terminal_stage(),
+                    direct_net.terminal_stage()
+                );
+                assert!(
+                    staged.metrics.transistor_count < direct_net.metrics.transistor_count,
+                    "{} w={width}: staged FETs {} >= direct FETs {}",
+                    kernel.name,
+                    staged.metrics.transistor_count,
+                    direct_net.metrics.transistor_count
+                );
+            }
+            for x in kernel.inputs.iter().take(32) {
+                let low: Vec<u32> = x.iter().map(|w| w & staged.mask()).collect();
+                let out = staged.simulate(&low).unwrap();
+                assert_eq!(out, direct_net.simulate(&low).unwrap());
+                assert_eq!(staged.simulate_reverse(&out).unwrap(), low);
+            }
         }
     }
 }

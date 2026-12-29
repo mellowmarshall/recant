@@ -9,7 +9,7 @@ use crate::shapes::Rect;
 
 pub(crate) const FREE: u32 = 0;
 pub(crate) const BLOCKED: u32 = u32::MAX;
-const STEP: u64 = 10;
+pub(crate) const STEP: u64 = 10;
 const WRONG_WAY: u64 = 25;
 const VIA: u64 = 30;
 const HISTORY: u64 = 8;
@@ -48,6 +48,7 @@ pub(crate) struct Maze {
     nx: i32,
     ny: i32,
     nl: i32,
+    layer_step: [u64; 4],
     owner: Vec<u32>,
     users: Vec<u16>,
     history: Vec<u32>,
@@ -105,6 +106,7 @@ impl Maze {
             nx: nx as i32,
             ny: ny as i32,
             nl: nl as i32,
+            layer_step: [STEP; 4],
             owner: vec![FREE; n],
             users: vec![0; n],
             history: vec![0; n],
@@ -113,6 +115,10 @@ impl Maze {
             from: vec![0; n],
             epoch: 0,
         }
+    }
+
+    pub(crate) fn set_layer_steps(&mut self, steps: [u64; 4]) {
+        self.layer_step = steps.map(|s| s.max(STEP));
     }
 
     fn inside(&self, n: Node) -> bool {
@@ -151,10 +157,11 @@ impl Maze {
 
     fn neighbors(&self, n: Node) -> impl Iterator<Item = (Node, u64)> + use<> {
         let along_x = n.l.is_multiple_of(2);
+        let step = self.layer_step[usize::from(n.l).min(3)];
         let (cx, cy) = if along_x {
-            (STEP, WRONG_WAY)
+            (step, WRONG_WAY)
         } else {
-            (WRONG_WAY, STEP)
+            (WRONG_WAY, step)
         };
         let (l, x, y) = (n.l, n.x, n.y);
         [
@@ -385,5 +392,29 @@ mod tests {
             walled.block(Node::new(0, 4, y));
         }
         assert!(walled.route_all(&nets[..1]).is_err());
+
+        let mut cap_pref = Maze::new(24, 5, 4);
+        cap_pref.set_layer_steps([12, 11, 10, 10]);
+        let long = [NetReq {
+            name: "long".into(),
+            id: 1,
+            terms: vec![vec![Node::new(1, 1, 2)], vec![Node::new(1, 22, 2)]],
+            margin: 2,
+        }];
+        let routed = cap_pref.route_all(&long).unwrap();
+        let m3_steps = routed[0]
+            .edges
+            .iter()
+            .filter(|(a, b)| a.l == 2 && b.l == 2)
+            .count();
+        let m1_steps = routed[0]
+            .edges
+            .iter()
+            .filter(|(a, b)| a.l == 0 && b.l == 0)
+            .count();
+        assert!(
+            m3_steps >= 18 && m1_steps == 0,
+            "m3={m3_steps} m1={m1_steps}"
+        );
     }
 }

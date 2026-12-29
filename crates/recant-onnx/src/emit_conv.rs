@@ -8,7 +8,10 @@
 //! pixels only. A padded pixel holds the input zero point `za`, so its
 //! `(x - za)` is 0 and it adds nothing: it has no MAC, and the folded bias
 //! (`crate::requant::folded`) sums only the in-input taps. A zero folded
-//! weight has no MAC either.
+//! weight has no MAC either, and folded taps (convolutions, linear/RevNet/
+//! attention/transformer projections, and TCNs) specialize unit (`±1`) and
+//! power-of-two (`±2^k`) coefficients to reversible add/subtract and shift
+//! updates without ROM reads.
 //!
 //! **MaxPool.** The output word `o` is 0 on entry. Of the window's inputs
 //! `v_0 .. v_m-1`, exactly one is the first greatest: `v_i` with
@@ -25,7 +28,10 @@ use std::fmt::Write;
 
 /// The MAC statements of output `j` of `layer` (folded weights `w`, ROM
 /// bases `b`), reading the input words `ins`: `acc` starts at the folded
-/// bias and adds `x_i * w'_t` for each tap with a nonzero weight.
+/// bias and accumulates `x_i * w'_t` for each nonzero tap. Convolution taps
+/// specialize unit (`±1`) and power-of-two (`±2^k`) folded weights to
+/// reversible add/subtract and left-shift updates without ROM reads; legacy
+/// dense stages keep the ROM MAC form.
 pub(crate) fn write_mac(
     pw: &mut ProcWriter<'_>,
     layer: &QLayer,
@@ -50,6 +56,15 @@ pub(crate) fn write_folded_tap(pw: &mut ProcWriter<'_>, x: &str, a: usize, weigh
         0 => {}
         1 => pw.stmt(format_args!("acc += {x}")),
         u32::MAX => pw.stmt(format_args!("acc -= {x}")),
+        w if w.is_power_of_two() => {
+            pw.stmt(format_args!("acc += {x} << {}", w.trailing_zeros()));
+        }
+        w if w.wrapping_neg().is_power_of_two() => {
+            pw.stmt(format_args!(
+                "acc -= {x} << {}",
+                w.wrapping_neg().trailing_zeros()
+            ));
+        }
         _ => write_rom_tap(pw, x, a),
     }
 }

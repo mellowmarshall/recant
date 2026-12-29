@@ -227,17 +227,35 @@ fn analyze_and_replay_measure_energy_before_passing() {
 fn analyze_and_replay_require_endurance_for_active_and_zero_stimuli() {
     let root = std::env::temp_dir().join(format!("vlab-endurance-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
-    for (tag, fault, stimulus, failure) in [
-        ("healthy", Fault::None, "active", None),
-        ("droop", Fault::CrestDroop, "active", Some("crest_droop")),
-        ("drift", Fault::Quadrature, "active", Some("quadrature")),
-        ("zero", Fault::Quadrature, "all_zero", Some("quadrature")),
+    for (tag, fault, stimulus, endurance_required, failure) in [
+        ("healthy", Fault::None, "active", true, None),
+        (
+            "droop",
+            Fault::CrestDroop,
+            "active",
+            true,
+            Some("crest_droop"),
+        ),
+        (
+            "drift",
+            Fault::Quadrature,
+            "active",
+            true,
+            Some("quadrature"),
+        ),
+        (
+            "zero",
+            Fault::Quadrature,
+            "all_zero",
+            false,
+            Some("quadrature"),
+        ),
     ] {
         let raw = root.join(format!("{tag}.raw"));
         let config = root.join(format!("{tag}.json"));
         let mut case = settings(tag);
         case["cycles"] = json!(112);
-        case["endurance_required"] = json!(true);
+        case["endurance_required"] = json!(endurance_required);
         case["stimulus"] = json!(stimulus);
         fs::write(&config, case.to_string()).unwrap();
         fs::write(&raw, capture(1., 112, fault, stimulus == "all_zero")).unwrap();
@@ -246,7 +264,13 @@ fn analyze_and_replay_require_endurance_for_active_and_zero_stimuli() {
         assert_eq!(invoke("replay", &[&raw], passed), result);
         assert_eq!(result["window_cycles"], 103);
         assert_eq!(result["passed"], passed, "{tag}");
-        assert_eq!(result["endurance_verified"], passed, "{tag}");
+        assert_eq!(result["tank_stable"], passed, "{tag}");
+        assert_eq!(result["verdicts"]["tank_stable"], passed, "{tag}");
+        assert_eq!(
+            result["endurance_verified"],
+            endurance_required && passed,
+            "{tag}"
+        );
         assert_eq!(
             result["stability_failures"],
             json!(failure.as_slice()),

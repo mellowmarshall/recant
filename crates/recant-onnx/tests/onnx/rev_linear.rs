@@ -430,11 +430,11 @@ fn linear_refuses_rank3_gemm_rank_mismatch_conv_2d_bias_and_direct_api_limits() 
 
 #[test]
 fn folded_units_skip_weight_reads_even_with_nonzero_zero_points() {
-    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, UpdateOp};
+    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, ShiftOp, UpdateOp};
     let layer = LinearLayer {
-        w: vec![4, 5, 6, 7, 8],
+        w: vec![3, 4, 5, 6, 7, 8, 9],
         n: 1,
-        k: 5,
+        k: 7,
         tokens: 1,
         bias: vec![-9],
         za: -7,
@@ -457,24 +457,34 @@ fn folded_units_skip_weight_reads_even_with_nonzero_zero_points() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(reads, [5, 0, 0, 4, 4]);
+    assert_eq!(reads, [7, 0, 0, 6, 6]);
     let operations = body
         .iter()
         .filter_map(|i| match i {
-            Instr::Update { op, e, .. } => Some((*op, e.any_bin(|op| op == BinOp::Mul))),
+            Instr::Update { op, e, .. } => {
+                let shift = match e {
+                    Expr::Shift(ShiftOp::Left, inner, k) if matches!(&**inner, Expr::Val(_)) => {
+                        Some(*k)
+                    }
+                    _ => None,
+                };
+                Some((*op, e.any_bin(|op| op == BinOp::Mul), shift))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(
         operations,
         [
-            (UpdateOp::Add, true),
-            (UpdateOp::Sub, false),
-            (UpdateOp::Add, false),
-            (UpdateOp::Add, true)
+            (UpdateOp::Add, true, None),
+            (UpdateOp::Sub, false, Some(1)),
+            (UpdateOp::Sub, false, None),
+            (UpdateOp::Add, false, None),
+            (UpdateOp::Add, false, Some(1)),
+            (UpdateOp::Add, true, None),
         ]
     );
-    let x = [-128, -1, 0, 1, 127];
+    let x = [-128, -4, -1, 0, 1, 4, 127];
     let y = eval(&p.layers, &x);
     verify_rmir_and_pisa(
         &p.source,
@@ -484,4 +494,79 @@ fn folded_units_skip_weight_reads_even_with_nonzero_zero_points() {
         false,
         true,
     );
+}
+
+#[test]
+fn signed_power_of_two_edge_matrix_matches_eval_and_reverses_cleanly() {
+    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, ShiftOp, UpdateOp};
+    let weights = vec![-128, -64, -4, -3, -2, -1, 0, 1, 2, 3, 4, 64, 127];
+    let layer = LinearLayer {
+        w: weights.clone(),
+        n: weights.len(),
+        k: 1,
+        tokens: 1,
+        bias: vec![0; weights.len()],
+        za: 0,
+        zw: 0,
+        zy: 0,
+        requant: LinearRequant::Exact,
+    };
+    let p = emit_layers(std::slice::from_ref(&layer), false).unwrap();
+    let m = crate::onnx_builder::check_zero_burn_module(&p.source, &p.layout);
+    for (idx, &w) in weights.iter().enumerate() {
+        let mac = m
+            .procs
+            .iter()
+            .find(|pr| pr.name == format!("mac0_0_{idx}"))
+            .unwrap();
+        let body = &mac.blocks[0].body;
+        let mxors = body
+            .iter()
+            .filter(|i| matches!(i, Instr::Mem { op: MemOp::Xor, .. }))
+            .count();
+        let muls = body
+            .iter()
+            .filter(|i| matches!(i, Instr::Update { e, .. } if e.any_bin(|op| op == BinOp::Mul)))
+            .count();
+        let abs = w.unsigned_abs();
+        if w == 0 {
+            assert_eq!((mxors, muls, body.len()), (1, 0, 1));
+        } else if abs == 1 {
+            let want_op = if w < 0 { UpdateOp::Sub } else { UpdateOp::Add };
+            assert_eq!((mxors, muls, body.len()), (1, 0, 2));
+            assert!(matches!(
+                &body[1],
+                Instr::Update {
+                    op,
+                    e: Expr::Val(_),
+                    ..
+                } if *op == want_op
+            ));
+        } else if abs.is_power_of_two() {
+            let want_op = if w < 0 { UpdateOp::Sub } else { UpdateOp::Add };
+            let want_sh = abs.trailing_zeros();
+            assert_eq!((mxors, muls, body.len()), (1, 0, 2));
+            assert!(matches!(
+                &body[1],
+                Instr::Update {
+                    op,
+                    e: Expr::Shift(ShiftOp::Left, inner, sh),
+                    ..
+                } if *op == want_op && matches!(&**inner, Expr::Val(_)) && *sh == want_sh
+            ));
+        } else {
+            assert_eq!((mxors, muls), (3, 1));
+        }
+    }
+    for x in [i32::MIN, -128, -1, 0, 1, 127, i32::MAX] {
+        let y = recant_onnx::linear::eval_layer(&layer, &[x]);
+        verify_rmir_and_pisa(
+            &p.source,
+            &p.layout,
+            &p.layout.store(&[x], &p.rom),
+            &y,
+            false,
+            true,
+        );
+    }
 }

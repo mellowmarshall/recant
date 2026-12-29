@@ -10,6 +10,7 @@ use std::f64::consts::TAU;
 #[derive(Default)]
 struct Fault {
     drain: f64,
+    unclosed: f64,
     port: f64,
     crest: f64,
     trough: f64,
@@ -29,7 +30,10 @@ fn run(settings: Value, f: Fault) -> Value {
     let mut data = HashMap::from([
         ("time".into(), time.clone()),
         ("bat".into(), vec![power; n]),
-        ("i(vbat)".into(), vec![f.drain - power - f.port; n]),
+        (
+            "i(vbat)".into(),
+            vec![f.drain - f.unclosed - power - f.port; n],
+        ),
         ("i(vdie)".into(), vec![f.port; n]),
         (
             "i(ltank)".into(),
@@ -383,4 +387,26 @@ fn late_rail_word_and_phase_slip() {
     );
     assert_eq!(out["passed"], false);
     assert_eq!(out["stability"]["checks"]["phase_slips"], false);
+}
+
+#[test]
+fn steady_energy_catches_unclosed_tank_drain_within_envelope_limits() {
+    let out = reject(
+        case(),
+        Fault {
+            drain: 0.005,
+            unclosed: 0.005,
+            ..Fault::default()
+        },
+        "steady_energy",
+    );
+    assert_eq!(out["stability"]["checks"]["steady_energy"], false);
+    assert_eq!(out["stability"]["checks"]["tank_drain"], true);
+    assert_eq!(out["stability"]["checks"]["crest_droop"], true);
+    assert_eq!(out["stability"]["checks"]["trough_droop"], true);
+    assert_eq!(out["stability"]["checks"]["quadrature"], true);
+    assert_eq!(out["verdicts"]["tank_stable"], false);
+    assert_eq!(out["verdicts"]["energy"], false);
+    assert!((out["stability"]["tank_drain_pct"].as_f64().unwrap() - 0.5).abs() < 1e-8);
+    assert!((out["stability"]["residual_pct"].as_f64().unwrap() - 0.5).abs() < 1e-8);
 }

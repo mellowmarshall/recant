@@ -10,6 +10,7 @@ use std::process::Command;
 use recant_layout::r4lal::compile::compile_netlist;
 use recant_layout::r4lal::library::CellLibrary;
 use recant_layout::r4lal::signoff::SignoffSetup;
+use recant_netlist::asta_char::ProcessCorner;
 use recant_netlist::asta_ingest::{Engine1CharEntry, parse_engine1_char_json};
 use recant_netlist::emit_rc::parse_module;
 use recant_netlist::r4lal_lower::lower_rc_module_r4lal;
@@ -164,4 +165,63 @@ fn foundry_rule_deck_finds_no_violation_in_transformer_macros() {
 #[ignore = "needs the layout tools (KLayout + the GF180MCU LVS deck)"]
 fn foundry_lvs_deck_matches_transformer_macros_and_their_ballast_ties() {
     check_lvs(&macros());
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: 16-bit measured-cell A-STA signoff"]
+fn transformer_16bit_measured_asta_signoff() {
+    let lib = CellLibrary::builtin().unwrap();
+    let setup = SignoffSetup::measured().unwrap();
+    let max_delta_c = 2.0 / 150.0;
+    for (name, min_transistors) in [
+        ("branchless_relu_clamp", 200_000usize),
+        ("rev_transformer_microblock", 600_000usize),
+    ] {
+        let kernel = cases::kernels()
+            .into_iter()
+            .find(|k| k.name == name)
+            .unwrap();
+        let module = parse_module(&kernel.path, kernel.source).unwrap();
+        let net = lower_rc_module_r4lal(name, &module, 16, &[]).unwrap();
+        let build = compile_netlist(net, lib, &setup).unwrap();
+        build.verdict().unwrap();
+        assert!(
+            build.asta.passed,
+            "{name} failed A-STA: {:?}",
+            build.asta.violations
+        );
+        let ss = build
+            .asta
+            .corners
+            .iter()
+            .find(|c| c.corner == ProcessCorner::Ss)
+            .expect("SS corner present");
+        let dc = build.asta.balance.raw_delta_c_over_c;
+        let q_min = build.asta.resonant_q.q_breakeven;
+        println!(
+            "SIGNOFF_16BIT {name}: SS tau_node/T_ramp={:.6} dC/C={:.4}% Q_min={:.2} transistors={} summary=({})",
+            ss.worst_rc_to_tramp,
+            100.0 * dc,
+            q_min,
+            build.check.transistors,
+            build.summary()
+        );
+        assert!(
+            ss.worst_rc_to_tramp <= 0.1200,
+            "{name}: SS tau_node/T_ramp {:.6} > 0.1200",
+            ss.worst_rc_to_tramp
+        );
+        assert!(
+            dc <= max_delta_c,
+            "{name}: raw_delta_c_over_c {:.6} > {:.6}",
+            dc,
+            max_delta_c
+        );
+        assert!(
+            build.check.transistors >= min_transistors,
+            "{name}: transistors {} < {min_transistors}",
+            build.check.transistors
+        );
+    }
 }

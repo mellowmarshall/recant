@@ -7,7 +7,7 @@ use recant_netlist::kernels::{
     ADDER, ADDER2, AND4, BUTTERFLY, ROT_TOFFOLI4, TOFFOLI4, XOR4, checked, interpret,
 };
 use recant_netlist::optical::{RevCircuit, RevGate};
-use recant_netlist::r4lal::R4lalCellKind;
+use recant_netlist::r4lal::{R4lalCellKind, R4lalNetlist};
 use recant_netlist::r4lal_emit::{emit_r4lal_spice, emit_r4lal_verilog};
 use recant_netlist::r4lal_lower::{
     lower_kernel_r4lal, lower_rc_source_r4lal, lower_rev_circuit_r4lal,
@@ -148,4 +148,110 @@ fn wide_clamp_requires_every_scratch_bit_to_return_to_zero() {
     assert_eq!(dirty.dirty_scratch_bits, 1);
     assert!(dirty.simulate(&[0x8000, 0, 0]).is_err());
     assert!(dirty.simulate(&[0x7fff, 0, 0]).is_ok());
+}
+
+fn cnot(control: usize, target: usize) -> RevGate {
+    RevGate::Cnot { control, target }
+}
+
+fn toffoli(control1: usize, control2: usize, target: usize) -> RevGate {
+    RevGate::Toffoli {
+        control1,
+        control2,
+        target,
+    }
+}
+
+fn lower_wide(scratch: usize, gates: Vec<RevGate>) -> R4lalNetlist {
+    let circuit = RevCircuit::from_gates(vec!["v".into()], 13, vec![], scratch, gates).unwrap();
+    lower_rev_circuit_r4lal(&circuit, "wide").unwrap()
+}
+
+#[test]
+fn symbolic_scratch_proof_agrees_with_simulation_for_every_three_bit_cell() {
+    let [x, y, z] = [13, 14, 15];
+    let fredkin = RevGate::Fredkin {
+        control: x,
+        a: y,
+        b: z,
+    };
+    let cells = [
+        (R4lalCellKind::Toffoli, vec![toffoli(x, y, z)]),
+        (R4lalCellKind::Fredkin, vec![fredkin]),
+        (
+            R4lalCellKind::CuccaroMaj,
+            vec![cnot(x, y), cnot(x, z), toffoli(y, z, x)],
+        ),
+        (
+            R4lalCellKind::CuccaroUma,
+            vec![toffoli(y, z, x), cnot(x, z), cnot(z, y)],
+        ),
+        (R4lalCellKind::Mux, vec![cnot(y, z), toffoli(x, z, y)]),
+    ];
+    for (kind, cell) in cells {
+        for pattern in 0..8 {
+            let set = (0..3).filter(|k| pattern >> k & 1 == 1);
+            let mut gates: Vec<RevGate> = set.map(|k| RevGate::Not { target: 13 + k }).collect();
+            gates.extend(&cell);
+            let net = lower_wide(3, gates);
+            assert_eq!(net.metrics.kind_counts.get(&kind), Some(&1));
+            let (_, scratch) = net.simulate_with_scratch(&[0]).unwrap();
+            let ones = scratch.iter().filter(|&&bit| bit).count();
+            assert_eq!(net.dirty_scratch_bits, ones, "{kind:?} {pattern:03b}");
+        }
+    }
+}
+
+#[test]
+fn fused_uma_and_mux_outputs_are_proven_to_uncompute_symbolically() {
+    let [x, y, z, s0, s1, s2] = [0, 1, 2, 13, 14, 15];
+    let uma = vec![
+        toffoli(y, z, x),
+        cnot(x, z),
+        cnot(z, y),
+        cnot(x, s0),
+        cnot(y, s1),
+        cnot(z, s2),
+        cnot(z, y),
+        cnot(x, z),
+        toffoli(z, y, x),
+        cnot(x, s0),
+        toffoli(y, z, s0),
+        cnot(z, s2),
+        cnot(x, s2),
+        toffoli(z, y, s2),
+        cnot(y, s1),
+        cnot(z, s1),
+        cnot(x, s1),
+        toffoli(y, z, s1),
+    ];
+    let mux = |c1, c2| {
+        vec![
+            cnot(y, z),
+            toffoli(c1, c2, y),
+            cnot(y, s0),
+            cnot(z, s1),
+            toffoli(c1, c2, y),
+            cnot(y, s0),
+            toffoli(c1, c2, s0),
+            cnot(y, z),
+            cnot(z, s1),
+            cnot(y, s1),
+        ]
+    };
+    for (kind, scratch, gates) in [
+        (R4lalCellKind::CuccaroUma, 3, uma),
+        (R4lalCellKind::Mux, 2, mux(x, z)),
+        (R4lalCellKind::Mux, 2, mux(z, x)),
+    ] {
+        let clean = lower_wide(scratch, gates.clone());
+        assert!(clean.metrics.kind_counts.contains_key(&kind));
+        assert!(clean.zero_garbage, "{kind:?} {}", clean.dirty_scratch_bits);
+        for v in 0..8 {
+            assert_eq!(clean.simulate(&[v]).unwrap(), [v]);
+        }
+        let dirty = lower_wide(scratch, gates[..gates.len() - 1].to_vec());
+        assert_eq!((dirty.zero_garbage, dirty.dirty_scratch_bits), (false, 1));
+        assert!((0..8).any(|v| dirty.simulate(&[v]).is_err()));
+    }
 }

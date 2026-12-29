@@ -182,6 +182,12 @@ fn gcd(a: i64, b: i64) -> i64 {
 }
 
 fn validate_drm_invariants(r: &Gf180Rules) -> Result<(), String> {
+    if r.dbu.nm(r.contact_poly_enc) < 70.0 - 1e-9 {
+        return Err("contact_poly_enc violates DRM CO.3 minimum 70 nm".into());
+    }
+    if r.dbu.nm(r.contact_comp_enc) < 70.0 - 1e-9 {
+        return Err("contact_comp_enc violates DRM CO.4 minimum 70 nm".into());
+    }
     if r.dbu.nm(r.co_poly_space) < 150.0 - 1e-9 {
         return Err("co_poly_space violates DRM CO.7 minimum 150 nm".into());
     }
@@ -462,6 +468,14 @@ mod tests {
         assert!(parse_gf180(&GF180MCU.replace("cpp = 800", "cpp = 560")).is_err());
         assert!(
             parse_gf180(&GF180MCU.replace("co_poly_space = 150", "co_poly_space = 100")).is_err()
+        );
+        assert!(
+            parse_gf180(&GF180MCU.replace("contact_poly_enc = 70", "contact_poly_enc = 5"))
+                .is_err()
+        );
+        assert!(
+            parse_gf180(&GF180MCU.replace("contact_comp_enc = 70", "contact_comp_enc = 5"))
+                .is_err()
         );
         assert!(parse_gf180(&GF180MCU.replace("implant_enc = 230", "implant_enc = 160")).is_err());
         assert!(

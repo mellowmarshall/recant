@@ -23,3 +23,8 @@ workspace = true
 name = "kernels"
 path = "tests/kernels.rs"
 required-features = ["opt-in"]
+
+[[test]]
+name = "r4lal_live_spice"
+path = "tests/r4lal_live_spice.rs"
+required-features = ["opt-in"]

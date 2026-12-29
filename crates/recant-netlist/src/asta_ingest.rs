@@ -51,21 +51,15 @@ impl Engine1Scope {
         }
     }
 
-    fn parse(raw: Option<&str>) -> Result<Self, String> {
-        let Some(s) = raw else {
-            return Ok(Self::FullCell);
-        };
-        let low = s.trim().to_ascii_lowercase();
-        if low == "full_cell" || low == "per_cell" || low == "per_op" || low.contains("full cell") {
-            Ok(Self::FullCell)
-        } else if low == "per_phase_stage"
-            || low == "single_stage"
-            || low.contains("per phase stage")
-            || low.contains("per-phase-stage")
-        {
-            Ok(Self::PerPhaseStage)
-        } else {
-            Err(format!("unsupported Engine 1 scope {s:?}"))
+    fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "full_cell" | "per_cell" | "per_op" => Ok(Self::FullCell),
+            "per_phase_stage"
+            | "single_stage"
+            | "mean per phase stage per cycle, four stages per fredkin tile" => {
+                Ok(Self::PerPhaseStage)
+            }
+            _ => Err(format!("unsupported Engine 1 scope {s:?}")),
         }
     }
 }
@@ -173,28 +167,106 @@ fn infer_or_parse_waveform(
     Ok(wf)
 }
 
+#[doc = "Validate a public `Engine1CharPayload` struct with the exact same fail-closed physics and quality rules as JSON ingestion."]
+pub fn validate_engine1_payload(p: &Engine1CharPayload) -> Result<(), String> {
+    if p.schema_version != ENGINE1_CHAR_SCHEMA {
+        return Err(format!(
+            "unsupported Engine 1 schema {:?}, expected {ENGINE1_CHAR_SCHEMA:?}",
+            p.schema_version
+        ));
+    }
+    let parsed_node = parse_pdk_node_strict(&p.pdk)?;
+    if parsed_node != p.node {
+        return Err(format!(
+            "Engine 1 pdk {:?} ({}) disagrees with node {}",
+            p.pdk,
+            parsed_node.as_str(),
+            p.node.as_str()
+        ));
+    }
+    if !p.temp_c.is_finite() || !(-55.0..=175.0).contains(&p.temp_c) {
+        return Err(format!(
+            "Engine 1 temp_c {} out of range -55..=175",
+            p.temp_c
+        ));
+    }
+    p.node.validate_vdd(p.vdd_v)?;
+    p.waveform.validate_ramp(p.f_clk_hz, p.t_ramp_s)?;
+    if p.cells.is_empty() {
+        return Err("Engine 1 payload contains no characterized cells or devices".into());
+    }
+    for entry in &p.cells {
+        if !entry.r_on_ohm.is_finite()
+            || entry.r_on_ohm <= 0.0
+            || !entry.c_eff_f.is_finite()
+            || entry.c_eff_f <= 0.0
+        {
+            return Err(format!(
+                "Engine 1 entry {:?} requires positive finite r_on_ohm and c_eff_f",
+                entry.name
+            ));
+        }
+        if !entry.c_eff_data0_f.is_finite()
+            || entry.c_eff_data0_f <= 0.0
+            || !entry.c_eff_data1_f.is_finite()
+            || entry.c_eff_data1_f <= 0.0
+        {
+            return Err(format!(
+                "Engine 1 entry {:?} invalid c_eff_data0/1",
+                entry.name
+            ));
+        }
+        if !entry.e_adiab_j.is_finite()
+            || entry.e_adiab_j < 0.0
+            || !entry.e_leak_j.is_finite()
+            || entry.e_leak_j < 0.0
+            || !entry.e_nonadiab_j.is_finite()
+            || entry.e_nonadiab_j < 0.0
+        {
+            return Err(format!(
+                "Engine 1 entry {:?} has negative or non-finite energy",
+                entry.name
+            ));
+        }
+        if !entry.phase_err_deg.is_finite() || entry.phase_err_deg.abs() > MAX_PHASE_ERR_DEG {
+            return Err(format!(
+                "Engine 1 entry {:?} |phase_err_deg| {:.3} exceeds {MAX_PHASE_ERR_DEG} deg",
+                entry.name,
+                entry.phase_err_deg.abs()
+            ));
+        }
+        if !entry.spice_ref_err_pct.is_finite() || !(0.0..=10.0).contains(&entry.spice_ref_err_pct)
+        {
+            return Err(format!(
+                "Engine 1 entry {:?} spice_ref_err_pct {} out of 0..=10%",
+                entry.name, entry.spice_ref_err_pct
+            ));
+        }
+        if !entry.ledger_residual_pct.is_finite()
+            || !(0.0..=5.0).contains(&entry.ledger_residual_pct)
+        {
+            return Err(format!(
+                "Engine 1 entry {:?} ledger_residual_pct {} out of 0..=5%",
+                entry.name, entry.ledger_residual_pct
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[doc = "Parse Engine 1 Interface A JSON (`schema_version: \"recant.asta_char.v1\"`) fail-closed."]
 pub fn parse_engine1_char_json(json: &str) -> Result<Engine1CharPayload, String> {
     let obj = parse_json_object(json)?;
-    let schema = req_str(&obj, "schema_version")?;
-    if schema != ENGINE1_CHAR_SCHEMA {
-        return Err(format!(
-            "unsupported Engine 1 schema {schema:?}, expected {ENGINE1_CHAR_SCHEMA:?}"
-        ));
-    }
+    let schema = req_str(&obj, "schema_version")?.to_string();
     let pdk = req_str(&obj, "pdk")?.to_string();
     let node = parse_pdk_node_strict(&pdk)?;
     let corner = ProcessCorner::parse(req_str(&obj, "corner")?)?;
     let temp_c = req_num(&obj, "temp_c")?;
-    if !(-55.0..=175.0).contains(&temp_c) {
-        return Err(format!("Engine 1 temp_c {temp_c} out of range -55..=175"));
-    }
     let vdd_v = req_num(&obj, "vdd_v")?;
-    node.validate_vdd(vdd_v)?;
     let f_clk_hz = req_num(&obj, "f_clk_hz")?;
     let t_ramp_s = req_num(&obj, "t_ramp_s")?;
     let waveform = infer_or_parse_waveform(opt_str(&obj, "waveform")?, f_clk_hz, t_ramp_s)?;
-    let scope = Engine1Scope::parse(opt_str(&obj, "scope")?)?;
+    let scope = Engine1Scope::parse(req_str(&obj, "scope")?)?;
 
     let mut cells = Vec::new();
     for key in ["cells", "devices"] {
@@ -209,41 +281,14 @@ pub fn parse_engine1_char_json(json: &str) -> Result<Engine1CharPayload, String>
                 let name = req_str(m, "name")?.to_string();
                 let r_on_ohm = req_num(m, "r_on_ohm")?;
                 let c_eff_f = req_num(m, "c_eff_f")?;
-                if r_on_ohm <= 0.0 || c_eff_f <= 0.0 {
-                    return Err(format!(
-                        "Engine 1 entry {name:?} requires positive r_on_ohm and c_eff_f"
-                    ));
-                }
                 let c_eff_data0_f = opt_num(m, "c_eff_data0_f")?.unwrap_or(c_eff_f);
                 let c_eff_data1_f = opt_num(m, "c_eff_data1_f")?.unwrap_or(c_eff_f);
-                if c_eff_data0_f <= 0.0 || c_eff_data1_f <= 0.0 {
-                    return Err(format!("Engine 1 entry {name:?} invalid c_eff_data0/1"));
-                }
                 let e_adiab_j = req_num(m, "e_adiab_j")?;
                 let e_leak_j = req_num(m, "e_leak_j")?;
                 let e_nonadiab_j = req_num(m, "e_nonadiab_j")?;
-                if e_adiab_j < 0.0 || e_leak_j < 0.0 || e_nonadiab_j < 0.0 {
-                    return Err(format!("Engine 1 entry {name:?} has negative energy"));
-                }
                 let phase_err_deg = req_num(m, "phase_err_deg")?;
                 let spice_ref_err_pct = req_num(m, "spice_ref_err_pct")?;
                 let ledger_residual_pct = req_num(m, "ledger_residual_pct")?;
-                if phase_err_deg.abs() > MAX_PHASE_ERR_DEG {
-                    return Err(format!(
-                        "Engine 1 entry {name:?} |phase_err_deg| {:.3} exceeds {MAX_PHASE_ERR_DEG} deg",
-                        phase_err_deg.abs()
-                    ));
-                }
-                if !(0.0..=10.0).contains(&spice_ref_err_pct) {
-                    return Err(format!(
-                        "Engine 1 entry {name:?} spice_ref_err_pct {spice_ref_err_pct} out of 0..=10%"
-                    ));
-                }
-                if !(0.0..=5.0).contains(&ledger_residual_pct) {
-                    return Err(format!(
-                        "Engine 1 entry {name:?} ledger_residual_pct {ledger_residual_pct} out of 0..=5%"
-                    ));
-                }
                 cells.push(Engine1CharEntry {
                     name,
                     r_on_ohm,
@@ -260,12 +305,8 @@ pub fn parse_engine1_char_json(json: &str) -> Result<Engine1CharPayload, String>
             }
         }
     }
-    if cells.is_empty() {
-        return Err("Engine 1 payload contains no characterized cells or devices".into());
-    }
-
-    Ok(Engine1CharPayload {
-        schema_version: schema.to_string(),
+    let payload = Engine1CharPayload {
+        schema_version: schema,
         pdk,
         node,
         corner,
@@ -276,7 +317,9 @@ pub fn parse_engine1_char_json(json: &str) -> Result<Engine1CharPayload, String>
         f_clk_hz,
         t_ramp_s,
         cells,
-    })
+    };
+    validate_engine1_payload(&payload)?;
+    Ok(payload)
 }
 
 fn default_setup_hold(node: TechNode, kind: R4lalCellKind, corner: ProcessCorner) -> (f64, f64) {
@@ -309,6 +352,7 @@ pub fn lib_from_engine1_payloads(
     let mut seen_pts: BTreeSet<(R4lalCellKind, ProcessCorner, u64, u64, u64)> = BTreeSet::new();
 
     for p in payloads {
+        validate_engine1_payload(p)?;
         if p.node != node {
             return Err("mixed PDK nodes across Engine 1 payloads".into());
         }
@@ -414,4 +458,60 @@ pub fn lib_from_engine1_json_hybrid(
         payload.scope.as_str()
     );
     Ok((lib, payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_sine_payload() -> Engine1CharPayload {
+        Engine1CharPayload {
+            schema_version: ENGINE1_CHAR_SCHEMA.into(),
+            pdk: "gf180".into(),
+            node: TechNode::Gf180Mcu5Lm9k,
+            corner: ProcessCorner::Tt,
+            waveform: ClockWaveform::Sine,
+            scope: Engine1Scope::FullCell,
+            temp_c: 27.0,
+            vdd_v: 1.9,
+            f_clk_hz: 1.0e6,
+            t_ramp_s: 500.0e-9,
+            cells: vec![Engine1CharEntry {
+                name: "q2_fredkin".into(),
+                r_on_ohm: 32_478.6,
+                c_eff_f: 6.9553e-14,
+                c_eff_data0_f: 6.9553e-14,
+                c_eff_data1_f: 6.9553e-14,
+                e_adiab_j: 2.0893e-16,
+                e_leak_j: 4.5986e-17,
+                e_nonadiab_j: 1.2530e-14,
+                phase_err_deg: 0.02,
+                spice_ref_err_pct: 0.2,
+                ledger_residual_pct: 0.1,
+            }],
+        }
+    }
+
+    #[test]
+    fn rust_struct_builder_enforces_phase_err_sine_ramp_and_exact_scope() {
+        assert!(lib_from_engine1_payloads(&[valid_sine_payload()]).is_ok());
+
+        for bad_phase in [180.0, -9999.0, f64::NAN] {
+            let mut p = valid_sine_payload();
+            p.cells[0].phase_err_deg = bad_phase;
+            assert!(lib_from_engine1_payloads(&[p]).is_err());
+        }
+
+        let mut bad_ramp = valid_sine_payload();
+        bad_ramp.t_ramp_s = 250.0e-9;
+        assert!(lib_from_engine1_payloads(&[bad_ramp]).is_err());
+
+        let base_json = r#"{"schema_version":"recant.asta_char.v1","pdk":"gf180","corner":"TT","temp_c":27,"vdd_v":1.9,"f_clk_hz":1e6,"t_ramp_s":5e-7,"waveform":"sine","cells":[{"name":"q2_fredkin","r_on_ohm":32478.6,"c_eff_f":6.95e-14,"e_adiab_j":2.1e-16,"e_leak_j":4.6e-17,"e_nonadiab_j":1.25e-14,"phase_err_deg":0.02,"spice_ref_err_pct":0.2,"ledger_residual_pct":0.1}]}"#;
+        assert!(parse_engine1_char_json(base_json).is_err());
+        let ambig = base_json.replace(
+            "\"waveform\":\"sine\",",
+            "\"waveform\":\"sine\",\"scope\":\"per phase stage (not full cell)\",",
+        );
+        assert!(parse_engine1_char_json(&ambig).is_err());
+    }
 }

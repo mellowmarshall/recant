@@ -27,18 +27,18 @@ struct LiveSimTools {
     pdk_header: String,
 }
 
-fn locate_live_tools() -> Option<LiveSimTools> {
+fn locate_live_tools() -> Result<LiveSimTools, String> {
     let ngspice = tools_dir().join("bin/ngspice");
     if !ngspice.is_file() {
-        return None;
+        return Err(format!("missing ngspice binary at {}", ngspice.display()));
     }
-    let pdk = Gf180Pdk::locate().ok()?;
+    let pdk = Gf180Pdk::locate().map_err(|e| format!("missing pinned GF180MCU PDK: {e}"))?;
     let pdk_header = format!(
         ".include {}\n.param sw_stat_global=0 sw_stat_mismatch=0\n.lib {} typical\n",
         pdk.design.display(),
         pdk.models.display()
     );
-    Some(LiveSimTools {
+    Ok(LiveSimTools {
         ngspice,
         pdk_header,
     })
@@ -226,10 +226,10 @@ fn verify_fwd_rev_vector(
 }
 
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools (ngspice 45.2 + pinned GF180MCU PDK)"]
 fn live_ngspice_gf180_swap_scratch_3cnot_8of8_rot_toffoli4_and_adder2() {
-    let Some(tools) = locate_live_tools() else {
-        return;
-    };
+    let tools = locate_live_tools()
+        .expect("live ngspice 45.2 and pinned GF180MCU PDK required for --ignored test");
     let dir = make_temp_dir("gf180");
 
     let swap_rev = RevCircuit::from_gates(

@@ -197,6 +197,7 @@ fn ingestion_tsv_srf_cdc_and_commuting_padding_fail_closed() {
           "f_clk_hz": 1.0e6,
           "t_ramp_s": 250.0e-9,
           "waveform": "trapezoid",
+          "scope": "full_cell",
           "cells": [
             {{"name":"q2_fredkin","r_on_ohm":4200.0,"c_eff_f":1.1e-13,"e_adiab_j":2.7e-14,"e_leak_j":1.0e-15,"e_nonadiab_j":2.0e-15,"phase_err_deg":0.04,"spice_ref_err_pct":0.5,"ledger_residual_pct":0.1}},
             {{"name":"R4LAL_2W_Q2_RSRAM","r_on_ohm":4200.0,"c_eff_f":1.1e-13,"e_adiab_j":2.7e-14,"e_leak_j":1.0e-15,"e_nonadiab_j":2.0e-15,"phase_err_deg":0.04,"spice_ref_err_pct":0.5,"ledger_residual_pct":0.1}}
@@ -232,11 +233,19 @@ fn ingestion_tsv_srf_cdc_and_commuting_padding_fail_closed() {
     }
     let bad_scope = unknown_cell_with_valid
         .replace("\"R4LAL_2W_Q2_RSRAM\"", "\"r4lal2w_buf\"")
-        .replace(
-            "\"waveform\": \"trapezoid\",",
-            "\"waveform\": \"trapezoid\", \"scope\": \"per_wafer\",",
-        );
+        .replace("\"scope\": \"full_cell\",", "\"scope\": \"per_wafer\",");
     assert!(parse_engine1_char_json(&bad_scope).is_err());
+    let missing_scope = unknown_cell_with_valid
+        .replace("\"R4LAL_2W_Q2_RSRAM\"", "\"r4lal2w_buf\"")
+        .replace("\"scope\": \"full_cell\",", "");
+    assert!(parse_engine1_char_json(&missing_scope).is_err());
+    let ambig_scope = unknown_cell_with_valid
+        .replace("\"R4LAL_2W_Q2_RSRAM\"", "\"r4lal2w_buf\"")
+        .replace(
+            "\"scope\": \"full_cell\",",
+            "\"scope\": \"per phase stage (not full cell)\",",
+        );
+    assert!(parse_engine1_char_json(&ambig_scope).is_err());
 
     let dup_key = COIL_JSON.replace(
         "\"verified_by_exact_pde\": true",
@@ -251,7 +260,17 @@ fn ingestion_tsv_srf_cdc_and_commuting_padding_fail_closed() {
 
     let lib = AdiabaticCharLib::gf180_r4lal_2w();
     let tsv = char_lib_to_tsv(&lib);
-    assert!(char_lib_from_tsv(TechNode::Gf180Mcu5Lm9k, "[S] FAKE_UPGRADE", &tsv).is_err());
+    for forged in [
+        "[S] FAKE_UPGRADE",
+        "[s] lowercase_upgrade",
+        "MEASURED_SILICON",
+        "measured_silicon_gf180",
+    ] {
+        assert!(
+            char_lib_from_tsv(TechNode::Gf180Mcu5Lm9k, forged, &tsv).is_err(),
+            "forged provenance {forged} must fail"
+        );
+    }
     let mut bad_row2_lines: Vec<String> = tsv.lines().map(String::from).collect();
     let row_idx = bad_row2_lines
         .iter()

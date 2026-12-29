@@ -39,6 +39,14 @@ pub fn char_lib_to_tsv(lib: &AdiabaticCharLib) -> String {
     out
 }
 
+fn claims_silicon_provenance(prov: &str) -> bool {
+    let up = prov.trim().to_ascii_uppercase();
+    up.contains("[S]")
+        || up.contains("MEASURED_SILICON")
+        || up.contains("SPICE_MEASURED")
+        || up.contains("ENGINE1_JSON")
+}
+
 #[doc = "Parse a slow-ramp characterization library from TSV rows, preventing analytical `[I]` provenance laundering."]
 pub fn char_lib_from_tsv(
     node: TechNode,
@@ -134,9 +142,12 @@ pub fn char_lib_from_tsv(
         }
     }
 
-    if req_prov.starts_with("[S]") {
+    if claims_silicon_provenance(req_prov) {
         match header_prov.as_deref() {
-            Some(hp) if hp.starts_with("[S]") => {}
+            Some(hp)
+                if hp.trim().to_ascii_uppercase().starts_with("[S]")
+                    && !hp.to_ascii_uppercase().contains("[I]")
+                    && !hp.to_ascii_uppercase().contains("ANALYTICAL") => {}
             Some(hp) => {
                 return Err(format!(
                     "cannot upgrade non-[S] TSV provenance {hp:?} to {req_prov:?}"
@@ -144,7 +155,7 @@ pub fn char_lib_from_tsv(
             }
             None => {
                 return Err(format!(
-                    "cannot assign [S] provenance {req_prov:?} to TSV without # provenance: [S] header"
+                    "cannot assign silicon provenance {req_prov:?} to TSV without # provenance: [S] header"
                 ));
             }
         }

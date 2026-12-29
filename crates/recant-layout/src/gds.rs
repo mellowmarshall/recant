@@ -87,11 +87,20 @@ impl Stream {
 const DATE: [i16; 12] = [2026, 1, 1, 0, 0, 0, 2026, 1, 1, 0, 0, 0];
 
 /// The GDSII bytes of `layout` (one structure, library `recant`), with
+/// database unit `dbu`, failing cleanly if `dbu` is invalid or any coordinate overflows `i32`.
+pub fn try_write(layout: &Layout, dbu: Dbu) -> Result<Vec<u8>, String> {
+    if dbu.num <= 0 || dbu.den <= 0 {
+        return Err(format!("invalid GDSII DBU {}/{}", dbu.num, dbu.den));
+    }
+    let mut s = Stream::library(dbu);
+    s.try_layout(layout)?;
+    Ok(s.finish())
+}
+
+/// The GDSII bytes of `layout` (one structure, library `recant`), with
 /// database unit `dbu`. Coordinates must fit in 32 bits.
 pub fn write(layout: &Layout, dbu: Dbu) -> Vec<u8> {
-    let mut s = Stream::library(dbu);
-    s.layout(layout);
-    s.finish()
+    try_write(layout, dbu).expect("coordinate fits in 32 bits")
 }
 
 /// A hierarchical structure reference (`SREF`) placed inside a parent GDSII cell.
@@ -188,10 +197,15 @@ pub fn write_hierarchical(hier: &HierarchicalGds, dbu: Dbu) -> Result<Vec<u8>, S
 }
 
 impl Stream {
-    pub(crate) fn layout(&mut self, layout: &Layout) {
+    pub(crate) fn try_layout(&mut self, layout: &Layout) -> Result<(), String> {
         self.structure(&layout.name);
-        self.emit_body(layout).expect("coordinate fits in 32 bits");
+        self.emit_body(layout)?;
         self.none(0x07);
+        Ok(())
+    }
+
+    pub(crate) fn layout(&mut self, layout: &Layout) {
+        self.try_layout(layout).expect("coordinate fits in 32 bits");
     }
 
     fn emit_body(&mut self, layout: &Layout) -> Result<(), String> {
@@ -368,6 +382,8 @@ mod tests {
             crate::rules::Layer(34, 0),
             crate::shapes::Rect::new(0, 0, i64::from(i32::MAX) + 10, 100),
         ));
+        assert!(try_write(&overflow_rect, Dbu { num: 5, den: 1 }).is_err());
+        assert!(try_write(&empty_layout("ok"), Dbu { num: 0, den: 1 }).is_err());
         let bad_coords = HierarchicalGds {
             top: "overflow_rect".into(),
             cells: vec![GdsCell {

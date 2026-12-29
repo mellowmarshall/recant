@@ -50,7 +50,21 @@ fn losses_w() -> [(&'static str, f64); 6] {
     ]
 }
 
-fn sample(step: usize, battery_a: f64) -> BTreeMap<String, f64> {
+#[derive(Clone, Copy)]
+enum Fault {
+    None,
+    CrestDroop,
+    Quadrature,
+}
+
+fn active_word(cycle: usize) -> u32 {
+    let [a, b, c] = [[0, 0, 0], [2, 3, 15], [1, 5, 2]][cycle % 3];
+    let advance = 4 * (cycle / 3) as u32;
+    let lane = |v: u32| (v + advance) & 15;
+    0x30420 | (lane(a) << 12) | (lane(b) << 6) | lane(c)
+}
+
+fn sample(step: usize, battery_a: f64, fault: Fault, all_zero: bool) -> BTreeMap<String, f64> {
     let mut data = BTreeMap::new();
     for (v, names) in [
         (
@@ -87,8 +101,15 @@ fn sample(step: usize, battery_a: f64) -> BTreeMap<String, f64> {
     wire(20, 3.3);
     wire(30, 0.9);
     for (k, pin) in [38, 36, 33, 31].into_iter().enumerate() {
-        let angle = TAU * ((step % SAMPLES) as f64 / SAMPLES as f64 - 0.5 - k as f64 / 4.);
-        let clock = 0.9 + 0.9 * angle.sin();
+        let mut angle = TAU * ((step % SAMPLES) as f64 / SAMPLES as f64 - 0.5 - k as f64 / 4.);
+        if matches!(fault, Fault::Quadrature) && k == 1 {
+            angle -= 20_f64.to_radians();
+        }
+        let mut swing = 0.9 * angle.sin();
+        if matches!(fault, Fault::CrestDroop) && k == 2 && step >= 20 * SAMPLES && swing > 0. {
+            swing *= 0.96;
+        }
+        let clock = 0.9 + swing;
         let drop = 0.01 * angle.cos();
         for node in ["cj", "pt_ck", "b_ck", "d_ck", "tk", "pt_tk", "cog"] {
             data.insert(format!("{node}{k}"), clock);
@@ -107,10 +128,11 @@ fn sample(step: usize, battery_a: f64) -> BTreeMap<String, f64> {
         data.insert(format!("i(lt{k})"), drop / RAC);
         data.insert(format!("i(vrct{k}m)"), (clock - 0.9) / RCORE);
     }
-    let words = [
-        0x30420, 0x324ef, 0x31562, 0x34524, 0x365e3, 0x35666, 0x38628,
-    ];
-    let word = words[(step / SAMPLES).saturating_sub(8).min(6)];
+    let word = if all_zero {
+        0
+    } else {
+        active_word((step / SAMPLES).saturating_sub(8))
+    };
     for bit in 0..18 {
         let high = word >> (17 - bit) & 1;
         for rail in 0..2 {
@@ -123,11 +145,11 @@ fn sample(step: usize, battery_a: f64) -> BTreeMap<String, f64> {
     data
 }
 
-fn capture(scale: f64) -> Vec<u8> {
+fn capture(scale: f64, cycles: usize, fault: Fault, all_zero: bool) -> Vec<u8> {
     let power = CORE_W + losses_w().iter().map(|(_, watts)| watts).sum::<f64>();
     let amps = scale * power / 1.8;
-    let points = 16 * SAMPLES + 1;
-    let first = sample(0, amps);
+    let points = cycles * SAMPLES + 1;
+    let first = sample(0, amps, fault, all_zero);
     let mut header = format!(
         "Title: transient\nFlags: real\nNo. Variables: {}\nNo. Points: {points}\nVariables:\n0 time time\n",
         first.len() + 1
@@ -144,7 +166,7 @@ fn capture(scale: f64) -> Vec<u8> {
     let mut bytes = header.into_bytes();
     for step in 0..points {
         bytes.extend((step as f64 * 1e-6 / SAMPLES as f64).to_le_bytes());
-        for value in sample(step, amps).values() {
+        for value in sample(step, amps, fault, all_zero).values() {
             bytes.extend(value.to_le_bytes());
         }
     }
@@ -170,7 +192,7 @@ fn analyze_and_replay_measure_energy_before_passing() {
         let raw = root.join(format!("{tag}.raw"));
         let config = root.join(format!("{tag}.json"));
         fs::write(&config, settings(tag).to_string()).unwrap();
-        fs::write(&raw, capture(scale)).unwrap();
+        fs::write(&raw, capture(scale, 16, Fault::None, false)).unwrap();
         let result = invoke("analyze", &[&raw, &config], passed);
         assert_eq!(invoke("replay", &[&raw], passed), result);
         assert_eq!(result["passed"], passed);
@@ -197,6 +219,43 @@ fn analyze_and_replay_measure_energy_before_passing() {
     }
     for entry in fs::read_dir(&root).unwrap() {
         fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn analyze_and_replay_require_endurance_for_active_and_zero_stimuli() {
+    let root = std::env::temp_dir().join(format!("vlab-endurance-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (tag, fault, stimulus, failure) in [
+        ("healthy", Fault::None, "active", None),
+        ("droop", Fault::CrestDroop, "active", Some("crest_droop")),
+        ("drift", Fault::Quadrature, "active", Some("quadrature")),
+        ("zero", Fault::Quadrature, "all_zero", Some("quadrature")),
+    ] {
+        let raw = root.join(format!("{tag}.raw"));
+        let config = root.join(format!("{tag}.json"));
+        let mut case = settings(tag);
+        case["cycles"] = json!(112);
+        case["endurance_required"] = json!(true);
+        case["stimulus"] = json!(stimulus);
+        fs::write(&config, case.to_string()).unwrap();
+        fs::write(&raw, capture(1., 112, fault, stimulus == "all_zero")).unwrap();
+        let passed = failure.is_none();
+        let result = invoke("analyze", &[&raw, &config], passed);
+        assert_eq!(invoke("replay", &[&raw], passed), result);
+        assert_eq!(result["window_cycles"], 103);
+        assert_eq!(result["passed"], passed, "{tag}");
+        assert_eq!(result["endurance_verified"], passed, "{tag}");
+        assert_eq!(
+            result["stability_failures"],
+            json!(failure.as_slice()),
+            "{tag}"
+        );
+        assert_eq!(result["verdicts"]["logic"], true);
+        assert_eq!(result["verdicts"]["energy"], true);
+        fs::remove_file(raw).unwrap();
+        fs::remove_file(config).unwrap();
     }
     fs::remove_dir(root).unwrap();
 }

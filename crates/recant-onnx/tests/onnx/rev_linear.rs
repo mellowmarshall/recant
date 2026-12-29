@@ -427,3 +427,61 @@ fn linear_refuses_rank3_gemm_rank_mismatch_conv_2d_bias_and_direct_api_limits() 
         Err(ImportError::Graph(_))
     ));
 }
+
+#[test]
+fn folded_units_skip_weight_reads_even_with_nonzero_zero_points() {
+    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, UpdateOp};
+    let layer = LinearLayer {
+        w: vec![4, 5, 6, 7, 8],
+        n: 1,
+        k: 5,
+        tokens: 1,
+        bias: vec![-9],
+        za: -7,
+        zw: 6,
+        zy: 0,
+        requant: LinearRequant::Exact,
+    };
+    let p = emit_layers(&[layer], false).unwrap();
+    let m = crate::onnx_builder::check_zero_burn_module(&p.source, &p.layout);
+    let mac = m.procs.iter().find(|p| p.name == "mac0_0_0").unwrap();
+    let body = &mac.blocks[0].body;
+    let reads = body
+        .iter()
+        .filter_map(|i| match i {
+            Instr::Mem {
+                op: MemOp::Xor,
+                addr: Expr::Lit(a),
+                ..
+            } => Some(*a),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reads, [5, 0, 0, 4, 4]);
+    let operations = body
+        .iter()
+        .filter_map(|i| match i {
+            Instr::Update { op, e, .. } => Some((*op, e.any_bin(|op| op == BinOp::Mul))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        operations,
+        [
+            (UpdateOp::Add, true),
+            (UpdateOp::Sub, false),
+            (UpdateOp::Add, false),
+            (UpdateOp::Add, true)
+        ]
+    );
+    let x = [-128, -1, 0, 1, 127];
+    let y = eval(&p.layers, &x);
+    verify_rmir_and_pisa(
+        &p.source,
+        &p.layout,
+        &p.layout.store(&x, &p.rom),
+        &y,
+        false,
+        true,
+    );
+}

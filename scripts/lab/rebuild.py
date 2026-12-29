@@ -40,10 +40,10 @@ def _strict_read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _live_counts(db_path: Path) -> tuple[bool, dict[str, int]]:
+def _live_counts(db_path: Path) -> tuple[str, dict[str, int]]:
     empty = {"runs": 0, "cards": 0, "edges": 0}
     if not db_path.exists():
-        return False, empty
+        return "missing", empty
     try:
         with db.connect(db_path, wal=False) as conn:
             counts: dict[str, int] = {}
@@ -57,9 +57,9 @@ def _live_counts(db_path: Path) -> tuple[bool, dict[str, int]]:
                     if row
                     else 0
                 )
-            return any(v > 0 for v in counts.values()), counts
+            return "ok", counts
     except sqlite3.DatabaseError:
-        return False, empty
+        return "corrupt", empty
 
 
 def _stage_cards(
@@ -108,16 +108,15 @@ def rebuild_db(
             schema.paths_for_root(root)
         )
         root.mkdir(parents=True, exist_ok=True)
-        has_live_data, live_counts = _live_counts(db_path)
+        db_status, live_counts = _live_counts(db_path)
         missing = [
             p.name for p in (runs_jsonl, cards_jsonl, edges_jsonl) if not p.exists()
         ]
         if missing and not allow_missing:
-            if has_live_data or len(missing) == 3:
-                raise ValueError(
-                    f"Missing required JSONL mirror(s) {missing}; "
-                    "pass --allow-missing to override"
-                )
+            raise ValueError(
+                f"Missing required JSONL mirror(s) {missing}; "
+                "pass --allow-missing to override"
+            )
         runs_recs = (
             [schema.normalize_run(r) for r in _strict_read_jsonl(runs_jsonl)]
             if runs_jsonl.exists()
@@ -149,7 +148,12 @@ def rebuild_db(
                 {(e["src_id"], e["dst_id"], e["relation"]) for e in edges_recs}
             ),
         }
-        if not allow_shrink and not allow_missing:
+        if not allow_shrink:
+            if db_status == "corrupt" and sum(rebuilt_unique.values()) == 0:
+                raise ValueError(
+                    "Refusing to replace corrupt lab.db with empty mirrors; "
+                    "pass --allow-shrink to override"
+                )
             shrunk = [
                 f"{tbl} {live_counts[tbl]}->{rebuilt_unique[tbl]}"
                 for tbl in ("runs", "cards", "edges")

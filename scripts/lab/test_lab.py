@@ -197,8 +197,23 @@ class LabDurabilityAndGuardTests(unittest.TestCase):
         runs_jsonl.write_bytes(b"")
         with self.assertRaises(ValueError):
             rebuild.rebuild_db(self.root)
+        with self.assertRaises(ValueError):
+            rebuild.rebuild_db(self.root, allow_missing=True)
         with db.connect(db_path) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 1)
+
+        corrupt_root = self.root / "corrupt_rebuild"
+        corrupt_root.mkdir()
+        c_db, c_runs, c_cards, c_edges, _, _ = schema.paths_for_root(corrupt_root)
+        c_db.write_bytes(b"corrupt-db")
+        c_runs.write_bytes(b"")
+        c_cards.write_bytes(b"")
+        with self.assertRaises(ValueError):
+            rebuild.rebuild_db(corrupt_root)
+        c_edges.write_bytes(b"")
+        with self.assertRaises(ValueError):
+            rebuild.rebuild_db(corrupt_root)
+        self.assertEqual(rebuild.rebuild_db(corrupt_root, allow_shrink=True)["runs"], 0)
 
         runs_jsonl.write_bytes(orig_runs + b'{"run_id": "truncated')
         with self.assertRaises(ValueError):

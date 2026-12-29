@@ -11,38 +11,56 @@ except ImportError:
 def _engine3_card(
     e3_evidence: list[str], e3_live: dict[str, Any] | None
 ) -> dict[str, Any]:
-    if e3_evidence:
-        measured: dict[str, Any] = {
-            "commit": "9c8d7b82",
-            "live_bsim4_ss_ff_measurements": "32/32",
-            "rust_tests_passed": "350/350",
-            "ideal_switches": 0,
-        }
-        if isinstance(e3_live, dict):
-            measured.update(e3_live)
+    live = dict(e3_live) if isinstance(e3_live, dict) else {}
+    has_recovery = (
+        bool(e3_evidence)
+        and int(live.get("live_decks", 0) or 0) >= 1
+        and live.get("min_recovery_pct") is not None
+        and live.get("max_recovery_pct") is not None
+    )
+    if has_recovery:
+        sha = str(live.get("commit", "")).strip()
+        sha_note = f" (on-disk commit {sha})" if sha else ""
+        decks = int(live["live_decks"])
+        lo = live["min_recovery_pct"]
+        hi = live["max_recovery_pct"]
+        meas_part = (
+            f"; measures.txt {live['measures_decks_passed']} exact-match"
+            if live.get("measures_decks_passed")
+            else ""
+        )
         return {
-            "card_id": "WIN-002",
-            "kind": "WIN",
+            "card_id": "HYP-002",
+            "kind": "HYP",
             "domain": "simulation",
-            "tags": [
-                "r4lal-2w",
-                "adder2",
-                "transistor-cells",
-                "freeze-cleared",
-                "bsim4",
-            ],
-            "title": "Engine 3 GF180MCU R4LAL-2W real transistor cells pass triple-family freeze",
+            "tags": ["r4lal-2w", "adder2", "transistor-cells", "bsim4"],
+            "title": f"Engine 3 GF180MCU R4LAL-2W real transistor cells{sha_note}",
             "summary": (
-                "Commit 9c8d7b82 achieved full triple-family freeze clearance: "
-                "32/32 live BSIM4 SS/FF measurements, 22/22 live decks (91.23%-98.47% recovery), "
-                "350/350 Rust tests, and zero ideal switches."
+                f"On-disk artifacts{sha_note} measure {decks} live ngspice decks "
+                f"({lo}%-{hi}% recovery{meas_part}). Held as HYP until freeze signoff "
+                "artifact for the final commit is present on disk."
             ),
-            "measured": measured,
-            "root_cause": "Full BSIM4 GF180MCU transistor decks with explicit reverse scratch zeroing.",
+            "measured": live,
+            "root_cause": "",
             "reopen_condition": "",
             "evidence_ids": e3_evidence,
-            "consensus": "Freeze-cleared triple-family: Neon + Opus 5.6 PASS_WITH_MINOR + Astra PASS (0 P0 / 0 P1)",
-            "validity_bounds": "GF180MCU R4LAL-2W transistor decks with driven terminal scratch zeroing in reverse; commit 9c8d7b82",
+            "consensus": f"On-disk measurements attested{sha_note}; freeze artifact pending on disk",
+            "validity_bounds": "GF180MCU R4LAL-2W transistor decks with driven terminal scratch zeroing in reverse",
+        }
+    if e3_evidence:
+        return {
+            "card_id": "HYP-002",
+            "kind": "HYP",
+            "domain": "simulation",
+            "tags": ["r4lal-2w", "transistor-cells", "unmeasured"],
+            "title": "Engine 3 GF180MCU R4LAL-2W real transistor cells (no recovery measurements)",
+            "summary": "Engine 3 local files found without parsed recovery measurements.",
+            "measured": live,
+            "root_cause": "",
+            "reopen_condition": "",
+            "evidence_ids": e3_evidence,
+            "consensus": "No parsed recovery measurements on disk",
+            "validity_bounds": "Requires parsed ngspice recovery measurements before promotion",
         }
     return {
         "card_id": "HYP-002",

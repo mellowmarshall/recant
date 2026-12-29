@@ -7,9 +7,17 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import db, ingest_engines, program_cards, schema, store_sync
+    from scripts.lab import (
+        db,
+        ingest_engine3,
+        ingest_engines,
+        program_cards,
+        schema,
+        store_sync,
+    )
 except ImportError:
     import db
+    import ingest_engine3
     import ingest_engines
     import program_cards
     import schema
@@ -334,7 +342,7 @@ def ingest_program(
     src = source_root or data_root
     skipped_json: list[str] = []
     e1_runs, e1_metrics = ingest_engines.collect_engine1_runs(src, skipped_json)
-    e3_runs, e3_metrics = ingest_engines.collect_engine3_runs(src, skipped_json)
+    e3_runs, e3_metrics = ingest_engine3.collect_engine3_runs(src, skipped_json)
     e4_runs = ingest_engines.collect_engine4_runs(src, skipped_json)
     tm_runs = collect_track_and_moonshot_runs(src, skipped_json)
     all_runs = e1_runs + e3_runs + e4_runs + tm_runs

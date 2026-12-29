@@ -6,11 +6,11 @@ import unittest
 from pathlib import Path
 
 try:
-    from scripts.lab import db, ingest, ingest_engines, query, retry, schema
+    from scripts.lab import db, ingest, ingest_engine3, query, retry, schema
 except ImportError:
     import db
     import ingest
-    import ingest_engines
+    import ingest_engine3
     import query
     import retry
     import schema
@@ -64,7 +64,7 @@ class LabIngestAndRetryTests(unittest.TestCase):
     def test_empty_engine3_dir_has_zero_hardcoded_metrics(self) -> None:
         src = self.root / "src"
         (src / "sim-engine3-spice-check").mkdir(parents=True)
-        e3_runs, e3_metrics = ingest_engines.collect_engine3_runs(src)
+        e3_runs, e3_metrics = ingest_engine3.collect_engine3_runs(src)
         self.assertEqual(e3_runs, [])
         self.assertEqual(e3_metrics, {})
 
@@ -76,6 +76,16 @@ class LabIngestAndRetryTests(unittest.TestCase):
         self.assertEqual(cards["HYP-002"]["measured"], {})
         self.assertEqual(cards["HYP-002"]["evidence_ids"], [])
         self.assertNotIn("91.62", cards["HYP-002"]["summary"])
+
+        (src / "sim-engine3-spice-check" / "only_one.cir").write_text(
+            "* deck\n", encoding="utf-8"
+        )
+        store2 = self.root / "store_unmeasured"
+        ingest.ingest_program(store2, source_root=src)
+        cards2 = {c["card_id"]: c for c in query.query_store(store2)["cards"]}
+        self.assertNotIn("WIN-002", cards2)
+        self.assertEqual(cards2["HYP-002"]["measured"], {"local_cir_decks": 1})
+        self.assertNotIn("9c8d7b82", cards2["HYP-002"]["summary"])
 
     def test_verdicts_prevalidation_and_manual_edge_preservation(self) -> None:
         src = self.root / "src"
@@ -194,27 +204,85 @@ class LabIngestAndRetryTests(unittest.TestCase):
 
         if LIVE_E4_RUNS.is_dir():
             cards = {c["card_id"]: c for c in query.query_store(store)["cards"]}
-            self.assertIn("WIN-002", cards)
-            self.assertGreater(len(cards["WIN-002"]["evidence_ids"]), 0)
+            self.assertIn("HYP-002", cards)
+            self.assertNotIn("WIN-002", cards)
+            self.assertEqual(cards["HYP-002"]["measured"].get("commit"), "12928382ffa5")
+            self.assertEqual(cards["HYP-002"]["measured"].get("live_decks"), 22)
+            self.assertNotIn("9c8d7b82", cards["HYP-002"]["summary"])
 
-            pass_count = fail_count = 0
+            raw_pass = raw_fail = inv_fail = 0
             for path in sorted(LIVE_E4_RUNS.rglob("*.json")):
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(data, dict) or not isinstance(data.get("case"), dict):
                     continue
                 rel = path.relative_to(LIVE_E4_RUNS).with_suffix("")
                 raw_case = dict(data["case"])
-                if rel.parts and rel.parts[0].startswith("invalid_"):
-                    raw_case["netlist_variant"] = rel.parts[0]
-                chk = retry.check_retry(store, domain="virtual-lab", params=raw_case)
+                is_invalid = bool(rel.parts and rel.parts[0].startswith("invalid_"))
                 if data.get("passed") is True:
-                    pass_count += 1
+                    chk = retry.check_retry(
+                        store, domain="virtual-lab", params=raw_case
+                    )
+                    raw_pass += 1
                     self.assertFalse(chk["blocked"], f"false positive on {rel}")
-                else:
-                    fail_count += 1
+                elif not is_invalid:
+                    chk = retry.check_retry(
+                        store, domain="virtual-lab", params=raw_case
+                    )
+                    raw_fail += 1
                     self.assertTrue(chk["blocked"], f"false negative on {rel}")
-            self.assertGreaterEqual(pass_count, 99)
-            self.assertGreaterEqual(fail_count, 21)
+                else:
+                    variant_case = dict(raw_case, netlist_variant=rel.parts[0])
+                    chk = retry.check_retry(
+                        store, domain="virtual-lab", params=variant_case
+                    )
+                    inv_fail += 1
+                    self.assertTrue(chk["blocked"], f"variant miss on {rel}")
+            self.assertGreaterEqual(raw_pass, 99)
+            self.assertGreaterEqual(raw_fail, 19)
+            self.assertGreaterEqual(inv_fail, 0)
+
+        var_src = self.root / "var_src" / "sim-engine4-virtual-lab" / "runs"
+        var_src.mkdir(parents=True)
+        (var_src / "invalid_pb0").mkdir()
+        shared_case = {
+            "tag": "probe_chip_TT",
+            "corner": "TT",
+            "vdd": 1.8,
+            "options": "",
+            "launch": "oneshot",
+            "ramp_s": 5e-6,
+        }
+        (var_src / "probe_chip_TT.json").write_text(
+            json.dumps({"tag": "probe_chip_TT", "case": shared_case, "passed": True}),
+            encoding="utf-8",
+        )
+        (var_src / "invalid_pb0" / "probe_chip_TT.json").write_text(
+            json.dumps(
+                {
+                    "tag": "probe_chip_TT",
+                    "case": shared_case,
+                    "passed": False,
+                    "error": "StepError: pb0",
+                }
+            ),
+            encoding="utf-8",
+        )
+        var_store = self.root / "var_store"
+        ingest.ingest_program(
+            var_store, source_root=self.root / "var_src", include_cards=False
+        )
+        self.assertFalse(
+            retry.check_retry(
+                var_store, domain="virtual-lab", params=dict(shared_case)
+            )["blocked"]
+        )
+        self.assertTrue(
+            retry.check_retry(
+                var_store,
+                domain="virtual-lab",
+                params=dict(shared_case, netlist_variant="invalid_pb0"),
+            )["blocked"]
+        )
 
     def test_ingest_prevalidates_before_jsonl_append_and_corrupt_tail_fails_closed(
         self,

@@ -1,8 +1,16 @@
 from circuit import execute, reference
 from stages import groups
-from r4lal import SENSE_OHM
 import numpy as np
-from r4lal import VDD, WIRE_FF, RAMP_NS, clocks, rail, layout
+from r4lal import (
+    MAX_RESIDUAL_PCT,
+    SENSE_OHM,
+    VDD,
+    WIRE_FF,
+    RAMP_NS,
+    clocks,
+    rail,
+    layout,
+)
 
 
 def plots(path):
@@ -37,7 +45,9 @@ def timing(t, depth):
     return ticks, restart
 
 
-def ledger(data, meters, nodes, ports, depth, source_scale=1, channel_scale=1):
+def ledger(
+    data, meters, nodes, ports, depth, source_scale=1, channel_scale=1, weak_scale=1
+):
     t = data["time"]
     ticks, restart = timing(t, depth)
     dt = np.diff(t) * 1e15
@@ -67,12 +77,15 @@ def ledger(data, meters, nodes, ports, depth, source_scale=1, channel_scale=1):
         term = work(v(terminal), amps)
         if terminal[0] in "dskh":
             term *= channel_scale
-        mos += term
         if terminal[0] in "kahw":
+            term *= weak_scale
             trap += term
+        mos += term
     storage = sum(WIRE_FF * (v(n)[-1] ** 2 - v(n)[0] ** 2) / 2 for n in nodes)
+    if supply <= 0 or mos <= 0:
+        raise ValueError("energy ledger failed with nonpositive work")
     residual = 100 * abs(supply - feeder - mos - storage) / supply
-    if supply <= 0 or mos <= 0 or not (0 <= residual < 0.1):
+    if not (0 <= residual <= MAX_RESIDUAL_PCT):
         raise ValueError(f"energy ledger failed {residual}%")
     phases = []
     for k in range(4):
@@ -133,9 +146,13 @@ def measure(folder, circuit, words, pdk, corrupt=False):
     args = (data, meters, nodes, ports, layout(circuit)[2])
     result = ledger(*args)
     if corrupt:
-        for source, channel in [(1.1, 1), (1, 1.1)]:
+        for fault in (
+            dict(source_scale=1.1),
+            dict(channel_scale=1.1),
+            dict(weak_scale=0),
+        ):
             try:
-                ledger(*args, source, channel)
+                ledger(*args, **fault)
             except ValueError as err:
                 if "energy ledger failed" not in str(err):
                     raise

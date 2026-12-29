@@ -33,7 +33,7 @@ def transient(binary, pdk, circuit, folder, words):
     report = log.read_text().lower()
     if "aborted" in report or "error:" in report or "ngspice-45.2 done" not in report:
         raise ValueError(log)
-    print(circuit.kind, words, folder.name, flush=True)
+    print(folder.parent.name, words, folder.name, flush=True)
 
 
 def simulate(tools: Path, root: Path, circuits):

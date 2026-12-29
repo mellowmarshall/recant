@@ -24,6 +24,12 @@ MODES = (
     "phase",
 )
 OBJECTIVES = ("gates", "ancilla", "toffoli", "variance_ff2", "J_fj")
+METHOD = (
+    "Verified algebraic peephole rewrites and evolutionary stage scheduling. "
+    "The supplied fold rules in rewrite.py reduce CCX and ancilla counts. "
+    "Search chains these identities with gate deletions and scheduling edits. "
+    "Z3 checks changed rows and Lean checks the emitted circuits."
+)
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,21 @@ def original(kind, n):
     if kind == "mac":
         return Genome(tuple(tuple(cuccaro(n, j)) for j in range(n)))
     return Genome((baseline(kind, n).gates,))
+
+
+def scheduled_mac2():
+    first, second = original("mac", 2).rows
+    low, high, *adder, high_reset, low_reset = first
+    scheduled = (
+        low,
+        *adder[:2],
+        high,
+        *adder[2:-2],
+        high_reset,
+        *adder[-2:],
+        low_reset,
+    )
+    return Genome((scheduled, second))
 
 
 def decode(record):
@@ -101,20 +122,27 @@ def discover(kind, n, oracle, budget, seeds):
         rng = random.Random(seed)
         cells = {}
         valid = {start: score(start)}
+        parents = {}
+        current = start
+        steps = 0
         best = start
         accepted = {}
         rejected = 0
         for _ in range(budget):
-            parent = (
-                start
-                if control
-                else rng.choice(list(cells.values()))
-                if cells and rng.random() < 0.45
-                else best
-            )
+            if control:
+                parent = current
+            elif cells and rng.random() < 0.45:
+                parent = rng.choice(list(cells.values()))
+            else:
+                parent = best
             mode = rng.choice(MODES)
             candidate = parent.edit(mode, inputs, rng)
+            if candidate == parent:
+                continue
             if candidate in valid:
+                if control:
+                    current = candidate
+                    steps += 1
                 continue
             try:
                 m = score(candidate)
@@ -123,6 +151,9 @@ def discover(kind, n, oracle, budget, seeds):
                 continue
             accepted[mode] = accepted.get(mode, 0) + 1
             valid[candidate] = m
+            parents[candidate] = (parent, mode)
+            current = candidate
+            steps += 1
             key = (
                 m["ancilla"],
                 m["stages"],
@@ -133,10 +164,19 @@ def discover(kind, n, oracle, budget, seeds):
                 cells[key] = candidate
             if rank(m) < rank(valid[best]):
                 best = candidate
+        edits = []
+        node = best
+        while node != start:
+            node, mode = parents[node]
+            edits.append(mode)
         return dict(
             seed=seed,
             budget=budget,
             random=control,
+            strategy="random_walk" if control else "map_elites",
+            steps=steps,
+            best_edits=edits[::-1],
+            chained_edits=sum(parent != start for parent, _ in parents.values()),
             rejected=rejected,
             unique=len(valid),
             accepted=accepted,
@@ -160,7 +200,8 @@ def discover(kind, n, oracle, budget, seeds):
             dominates(other, m) for other in pool.values()
         ):
             frontier[key] = record(g)
-    return dict(
+    result = dict(
+        method=METHOD,
         kind=kind,
         n=n,
         baseline=record(start),
@@ -168,3 +209,9 @@ def discover(kind, n, oracle, budget, seeds):
         trials=trials,
         pareto=list(frontier.values()),
     )
+    if (kind, n) == ("mac", 2):
+        result["scheduled"] = record(scheduled_mac2())
+    result["designs"] = [
+        key for key in ("baseline", "scheduled", "best") if key in result
+    ]
+    return result

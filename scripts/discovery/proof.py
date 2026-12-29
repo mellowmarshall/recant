@@ -62,14 +62,13 @@ def source(result, which):
                 ]
             )
             after = state(f"y ^^^ {spec}")
-        defs = ", ".join(
-            op for op in ("cx", "ccx") if any(g.op.lower() == op for g in ops)
-        )
+        defs = [name, "evalCircuit", "evalGate"]
+        defs.extend(op for op in ("cx", "ccx") if any(g.op.lower() == op for g in ops))
         lines.extend(
             [
                 f"theorem {name}_eval {args} :",
                 f"    evalCircuit {name} {before} = {after} := by",
-                f"  simp only [{name}, evalCircuit, evalGate, {defs}]",
+                f"  simp only [{', '.join(defs)}]",
                 "  circuit_bits",
                 "",
             ]
@@ -121,7 +120,7 @@ def build(directory, results):
         shutil.copyfile(src / name, directory / name)
     modules = []
     for result in results:
-        for which in ("baseline", "best"):
+        for which in result["designs"]:
             tag = f"{result['kind']}{result['n']}{which}"
             (directory / (tag + ".lean")).write_text(source(result, which))
             modules.append(tag)

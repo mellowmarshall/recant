@@ -6,7 +6,7 @@ import numpy as np
 
 from circuit import execute, index
 from stages import groups
-from r4lal import VDD, RAMP_NS, WIRE_FF
+from r4lal import MAX_RESIDUAL_PCT, VDD, RAMP_NS, WIRE_FF
 from collections import Counter
 
 CELL = "R4LAL_2W_SYMBOL"
@@ -73,8 +73,7 @@ def read_asta(path):
         name = c["name"]
         if not isinstance(name, str) or not name.strip() or name in cells:
             raise ValueError("invalid cell name")
-        if numeric(c["ledger_residual_pct"], 0, 1) >= 0.1:
-            raise ValueError("ledger out of tolerance")
+        numeric(c["ledger_residual_pct"], 0, MAX_RESIDUAL_PCT)
         r = numeric(c["r_on_ohm"], 0.1, 1e6)
         cap = numeric(c["c_eff_f"], 1e-18, 1e-10)
         numeric(c["e_nonadiab_j"], 0, 1e-8)
@@ -85,7 +84,7 @@ def read_asta(path):
     return data, cells
 
 
-def load_oracle(path):
+def load_oracle(path, reference=None):
     frame, cells = read_asta(path)
     if (frame["pdk"], frame["corner"], frame["temp_c"], frame["vdd_v"]) != (
         "gf180",
@@ -94,10 +93,18 @@ def load_oracle(path):
         VDD,
     ):
         raise ValueError("operating point mismatch")
+    if not isclose(frame["t_ramp_s"], RAMP_NS * 1e-9) or not isclose(
+        frame["f_clk_hz"], 1 / (4 * RAMP_NS * 1e-9)
+    ):
+        raise ValueError("clock mismatch")
     cell = cells[CELL]
-    return Oracle(
+    oracle = Oracle(
         cell["c_eff_f"] * 1e15, cell["e_adiab_j"] * 1e15, cell["e_nonadiab_j"] * 1e15
     )
+    if reference is None:
+        reference = json.loads(path.with_name("base-relu.json").read_text())
+    oracle.validate(reference)
+    return oracle
 
 
 def distribution(kind, n):
@@ -118,6 +125,26 @@ class Oracle:
     cap: float
     adiab: float
     trap: float
+
+    def validate(self, reference):
+        holdout = [r for r in reference["traces"] if tuple(r["input"]) != (0, 0)]
+        if {r["input"][0] >> 7 for r in holdout} != {0, 1}:
+            raise ValueError("both ReLU branches required for calibration")
+        rises = 5 * 16
+        measured = []
+        for row in holdout:
+            numeric(row["residual_pct"], 0, MAX_RESIDUAL_PCT)
+            measured.append(
+                (sum(row["rise_ff"]), row["energy_fj"] - row["trap_fj"], row["trap_fj"])
+            )
+        for label, fitted, samples in zip(
+            ("load", "net energy", "weak device work"),
+            (self.cap, self.adiab, self.trap),
+            zip(*measured),
+            strict=True,
+        ):
+            if not 0.99 * min(samples) <= fitted * rises <= 1.01 * max(samples):
+                raise ValueError(f"{label} outside the held-out GF180 ReLU range")
 
     def score(self, circuit, inputs):
         banks = list(groups(circuit))

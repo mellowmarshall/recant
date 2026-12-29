@@ -8,6 +8,7 @@ RAMP_NS = 5
 WIRE_FF = 16
 FEED_OHM = 2
 SENSE_OHM = 2
+MAX_RESIDUAL_PCT = 0.01
 
 
 def toolchain(root: Path):

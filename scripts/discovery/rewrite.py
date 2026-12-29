@@ -83,7 +83,6 @@ def fold(row, inputs, rng):
                 new[i] = ccx(u, v, new[i].pins[-1])
             del new[b], new[a]
             choices.append(tuple(new))
-        swapped = ops.copy()
         for i in uses[1:-1]:
             g = ops[i]
             if g.op != "CCX" or temp not in g.pins[:2]:
@@ -97,6 +96,7 @@ def fold(row, inputs, rng):
                         and set(ops[j].pins[:2]) == {s, ~h}
                         and ops[j].pins[-1] == t
                     ):
+                        swapped = ops.copy()
                         swapped[i] = ccx(~other, temp, t)
                         swapped[j] = cx(s, t)
                         choices.append(tuple(swapped))

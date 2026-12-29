@@ -1,18 +1,20 @@
 import argparse
 import json
 from dataclasses import replace
-from math import pi
+from math import pi, sqrt
 from pathlib import Path
 
 import numpy as np
 
-from .coils import DESIGNS, from_em3d
-from .engine import Paths
+from .benches import BENCHES
+from .coils import DESIGNS, TARGET_HZ, from_em3d, verified_ids
+from .engine import Paths, Trace
 from .measure import summarize
-from .metrology import analyse_drive, direction, latchup_sweep
-from .schedule import load, run_all
+from .metrology import analyse_drive
+from .reversal import direction
+from .schedule import clean, load, run_all
 from .silicon import load_core
-from .twin import Case, simulate
+from .twin import Case, prepare, simulate
 
 BIAS = {
     "TT": {"vdd": 1.80, "pump": 8},
@@ -22,7 +24,6 @@ BIAS = {
 DIR_BIAS = {"vdd": 1.90, "pump": 13, "release": 2, "crossbar": True}
 FIXED = {"park": True, "star_drive_ohm": 10.0, "star_release_s": 1.0e-6}
 AS_DRAWN = {"park": False, "star_drive_ohm": 0.0, "star_release_s": 0.0}
-TARGET_HZ = 1.0e6
 LOAD_DELAY_S = 0.254e-6
 
 
@@ -41,13 +42,13 @@ def calibration(corner, extra, tag):
         shunt_ohm=0.1,
         cycles=8,
         enable_s=float(aligned_enable(TARGET_HZ)),
-        **{"drive_ohm": 1.0, **extra},
+        **{"drive_ohm": 20.0, **extra},
     )
 
 
 def tuned(paths, corner, tag):
     result = load(paths, f"cal_{tag}_{corner}")
-    if not result or "ports" not in result:
+    if not result or not result.get("verdicts", {}).get("calibration"):
         raise SystemExit(f"run the calibration for {tag} {corner} first")
     load_pf = [p["C_pF"] for p in result["ports"]]
     return tuple(round(max(load_pf) - c, 3) for c in load_pf), max(load_pf)
@@ -57,15 +58,7 @@ def spare_pf(coil, load_pf):
     return 1e12 / ((2 * pi * TARGET_HZ) ** 2 * coil.l_h) - coil.cp_f * 1e12 - load_pf
 
 
-def coil_for(kind, load_pf, record=None, coil_id=None):
-    if record:
-        coil = from_em3d(record, 27, coil_id)
-        spare = spare_pf(coil, load_pf)
-        if spare < 0:
-            raise SystemExit(
-                f"the em3d coil inductance is too high: remove {-spare:.1f} pF of load"
-            )
-        return coil.l_h, spare
+def coil_for(kind, load_pf):
     design, base = DESIGNS[kind]
     best = None
     for turns in range(int(base * 0.5), int(base * 2.5)):
@@ -78,10 +71,26 @@ def coil_for(kind, load_pf, record=None, coil_id=None):
     return best
 
 
+def em3d_case(paths, corner, record, coil_id):
+    coil = from_em3d(record, 27, coil_id)
+    case = autonomous(paths, corner, "em3d", coil_json=record, coil_id=coil_id)
+    balance, peak = tuned(paths, corner, "std")
+    worst = max(tuned(paths, c, "std")[1] for c in BIAS)
+    pad = max(0.0, spare_pf(coil, worst)) + worst - peak
+    farad = coil.cp_f + (peak + pad) * 1e-12
+    return replace(
+        case,
+        tag=f"em3d_{coil_id}_{corner}",
+        coil_h=coil.l_h,
+        freq_hz=round(1 / (2 * pi * sqrt(coil.l_h * farad)), -2),
+        board_trim_pf=tuple(round(b + pad, 3) for b in balance),
+    )
+
+
 def autonomous(paths, corner, tag, bias=None, group="std", kind="rm8", **extra):
     balance, peak = tuned(paths, corner, group)
     worst = max(tuned(paths, c, group)[1] for c in BIAS)
-    henry, pad = coil_for(kind, worst, extra.get("coil_json"), extra.get("coil_id"))
+    henry, pad = coil_for(kind, worst)
     pad += worst - peak
     base = Case(
         f"{tag}_{corner}",
@@ -120,53 +129,45 @@ def drive_case(corner, freq, **extra):
     )
 
 
-def em3d_suite(paths, record, coil_id):
-    if not record:
-        raise SystemExit("--coil-json needs a recant.em3d_resonator.v1 record")
-    return [
-        autonomous(paths, c, "em3d", coil_json=record, coil_id=coil_id) for c in BIAS
-    ]
+def tracer(paths, core):
+    def fetch(case):
+        deck = prepare(case, paths, core)
+        store, key = paths.out / "traces" / f"{case.tag}.npz", deck.key()
+        if store.exists():
+            with np.load(store) as saved:
+                if str(saved["input_sha256"]) == key:
+                    data = {k[2:]: saved[k] for k in saved.files if k.startswith("s_")}
+                    return deck, Trace(data), json.loads(str(saved["meta"]))
+        trace, meta = simulate(case, paths, deck)
+        store.parent.mkdir(exist_ok=True)
+        waves = {f"s_{name}": wave for name, wave in trace.data.items()}
+        np.savez_compressed(store, input_sha256=key, meta=json.dumps(meta), **waves)
+        return deck, trace, meta
+
+    return fetch
 
 
 def worker(paths, core):
+    fetch = tracer(paths, core)
+
     def run(case):
-        net, trace, meta, coil = simulate(case, paths, core)
-        names = [
-            "star",
-            "pgnd",
-            "vdd",
-            "d_tk0",
-            "d_ck0",
-            "d_ck1",
-            "d_ck2",
-            "d_ck3",
-            "lf0",
-            "lf1",
-            "lf2",
-            "lf3",
-            "init",
-            "ld",
-        ]
-        keep = {n: trace.v(n).astype("f4") for n in names}
-        extra = [
-            n
-            for n in ("gate", "probe0", "probe0g", "d_obs", "b_obs")
-            if n in trace.data
-        ]
-        np.savez_compressed(
-            paths.out / f"{case.tag}.npz",
-            time=trace.t,
-            **keep,
-            **{n: trace.v(n).astype("f4") for n in extra},
-        )
+        deck, trace, meta = fetch(case)
         if case.drive:
-            return analyse_drive(net, trace, case, meta)
-        out = summarize(net, trace, case, meta, coil)
-        if case.reverse_s < 1e-3:
-            out = direction(net, trace, case, out)
-        return out
+            return analyse_drive(deck.net, trace, case, meta)
+        out = summarize(deck.net, trace, case, meta, deck.coil)
+        return direction(trace, case, out) if case.reverse_s < 1e-3 else out
 
     return run
+
+
+def show(name, results):
+    summary = {
+        "suite": name,
+        "cases": len(results),
+        "passed": sum(bool(r.get("passed")) for r in results),
+        "no_result": [r["tag"] for r in results if "error" in r],
+    }
+    print(json.dumps(summary), flush=True)
 
 
 def main():
@@ -174,53 +175,38 @@ def main():
 
     parser = argparse.ArgumentParser()
     Paths.add_arguments(parser)
-    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--limit", type=int, default=2)
     parser.add_argument("--coil-json", type=Path)
-    parser.add_argument("--coil-id")
+    parser.add_argument("--coil-id", action="append")
     parser.add_argument("--only", action="append")
-    parser.add_argument("suites", nargs="+", choices=[*SUITES, "em3d", "latchup"])
+    parser.add_argument("suites", nargs="+", choices=[*SUITES, "em3d", *BENCHES])
     args = parser.parse_args()
+    if not args.coil_json and "em3d" in args.suites:
+        parser.error("em3d needs --coil-json")
     paths = Paths.from_args(args)
     core = load_core(paths.artifacts)
     for name in args.suites:
-        if name == "latchup":
-            rows = [
-                row
-                for corner in BIAS
-                for row in latchup_sweep(paths, Case("latchup", corner=corner))
-            ]
-            (paths.out / "latchup.json").write_text(json.dumps(rows, indent=1))
-            print(
-                json.dumps(
-                    {
-                        "suite": name,
-                        "cases": len(rows),
-                        "latched": sum(row["latched"] is True for row in rows),
-                        "no_result": sum(row["latched"] is None for row in rows),
-                    }
-                ),
-                flush=True,
-            )
+        if name in BENCHES:
+            rows = BENCHES[name](paths, args)
+            (paths.out / f"{name}.json").write_text(json.dumps(clean(rows), indent=1))
+            print(json.dumps({"bench": name, "rows": len(rows)}), flush=True)
             continue
-        cases = (
-            em3d_suite(paths, args.coil_json, args.coil_id)
-            if name == "em3d"
-            else SUITES[name](paths)
-        )
+        if name == "em3d":
+            names = args.coil_id or verified_ids(args.coil_json)
+            cases = [
+                em3d_case(paths, c, args.coil_json, i) for i in names for c in BIAS
+            ]
+        else:
+            cases = SUITES[name](paths)
         cases = [c for c in cases if not args.only or c.tag in args.only]
-        results = run_all(paths, cases, worker(paths, core), args.limit)
-        failed = [t for t, r in results.items() if "error" in r]
-        print(
-            json.dumps(
-                {
-                    "suite": name,
-                    "cases": len(results),
-                    "passed": sum(bool(r.get("passed")) for r in results.values()),
-                    "run_errors": failed,
-                }
-            ),
-            flush=True,
+        results = run_all(
+            paths,
+            cases,
+            lambda case: prepare(case, paths, core).key(),
+            worker(paths, core),
+            args.limit,
         )
+        show(name, list(results.values()))
 
 
 if __name__ == "__main__":

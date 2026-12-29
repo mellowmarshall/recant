@@ -116,6 +116,7 @@ def emit_esd(net, name, case):
             f"Cnw_{name} {well} 0 0.5p",
             f"Cps_{name} {sub} 0 0.2p",
             f"Xinj_{name} {well} {sub} {inner}r 0 vnpn_10x10",
+            f"Xinp_{name} {sub} {well} {inner}r vpnp_10x10",
             f"Xpnp_{name} {sub} {well} vioa vpnp_10x10",
             f"Xnpn_{name} {well} {sub} 0 0 vnpn_10x10",
         )
@@ -140,11 +141,12 @@ def emit_rail_clamp(net, tag, rail_node):
 def emit_package(net, case):
     emit_wires(net, case)
     net.port("ioa", "d_vio", "vioa", "io_domain")
+    net.save("vioa")
     for name in CLOCK_PADS + ["obs", "dat", "star"]:
         emit_esd(net, name, case)
     emit_rail_clamp(net, "core", "d_vcore")
     emit_rail_clamp(net, "pil", "d_vpil")
-    emit_rail_clamp(net, "io", "vioa")
+    emit_rail_clamp(net, "io", "d_vio")
     for name, cap in (
         ("vcore", case.decap_core_pf),
         ("vpil", case.decap_pilot_pf),

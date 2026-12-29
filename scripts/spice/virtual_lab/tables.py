@@ -31,7 +31,8 @@ def table(header, rows):
 def verdict(result):
     if "error" in result:
         return "NO RESULT"
-    return "PASS" if result.get("passed") else "FAIL"
+    failed = [name for name, ok in result.get("verdicts", {}).items() if not ok]
+    return "PASS" if result.get("passed") else f"FAIL: {', '.join(failed)}"
 
 
 def energy_row(result):
@@ -44,7 +45,10 @@ def energy_row(result):
         num(result.get("freq_MHz"), 4),
         num(result.get("slips")),
         num(energy.get("E_bat_fJ"), 1),
+        num(energy.get("E_io_fJ"), 1),
+        num(energy.get("E_total_fJ"), 1),
         num(energy.get("residual_pct"), 4),
+        num(energy.get("residual_bat_pct"), 4),
         num(
             max(map(abs, result["phase_error_deg"]))
             if result.get("phase_error_deg")
@@ -65,7 +69,10 @@ ENERGY_HEAD = [
     "MHz",
     "Slips",
     "E_bat fJ/MAC",
+    "VDD_IO fJ/MAC",
+    "Total fJ/MAC",
     "Residual %",
+    "Residual / E_bat %",
     "Max phase error °",
     "Word errors",
     "Bad rails",
@@ -105,6 +112,39 @@ STRESS_HEAD = [
     "Sub rise mV",
     "VDD min V",
 ]
+
+
+MARGINS = (
+    ("Ground bounce mV", "bounce_peak_mV", max),
+    ("Pad minimum mV", "pad_min_mV", min),
+    ("Pad maximum mV", "pad_max_mV", max),
+    ("ESD current mA", "esd_inject_mA", max),
+    ("Well drop mV", "well_drop_mV", max),
+    ("Substrate rise mV", "sub_rise_mV", max),
+    ("MIM plate minimum mV", "plate_min_mV", min),
+)
+
+
+def margin_rows(results):
+    rows = []
+    for phase in ("startup", "steady"):
+        for label, key, worst in MARGINS:
+            seen = [(r[phase][key], r["tag"]) for r in results if r.get(phase)]
+            if seen:
+                value, tag = worst(seen)
+                rows.append([label, phase, num(value, 4 if "mA" in label else 1), tag])
+    return rows
+
+
+def record_table(rows):
+    head = list(dict.fromkeys(key for row in rows for key in row))
+    return table(head, [[cell(row.get(key)) for key in head] for row in rows])
+
+
+def cell(value):
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return num(value)
 
 
 def adiabatic_fit(energy):

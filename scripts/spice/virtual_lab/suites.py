@@ -1,20 +1,28 @@
 from dataclasses import replace
+from itertools import product
 
-from .campaign import AS_DRAWN, DIR_BIAS, autonomous, calibration, drive_case, pair_mode
+from .campaign import (
+    AS_DRAWN,
+    BIAS,
+    DIR_BIAS,
+    autonomous,
+    calibration,
+    drive_case,
+    pair_mode,
+)
 
 CORNERS = ("TT", "SS", "FF")
 PASSIVE = (("tk0", "passive"),)
 ACTIVE = (("tk0", "active"),)
 OBSERVE = (("b_obs", "passive"),)
+SECOND_START_S = 6.1e-6
+CORE_SHARES = (0, 50, 90, 100, 110)
+LATCH_CLOSES_S = {"TT": 1.139e-6, "SS": 1.055e-6, "FF": 1.199e-6}
 
 
 def calibrate(paths):
-    from .campaign import BIAS
-
     out = [calibration(c, BIAS[c], "std") for c in CORNERS]
-    return out + [
-        calibration(c, {**DIR_BIAS, "drive_ohm": 20.0}, "dir") for c in CORNERS
-    ]
+    return out + [calibration(c, DIR_BIAS, "dir") for c in CORNERS]
 
 
 def baseline(paths):
@@ -48,7 +56,8 @@ def probe_fixes(paths):
 
 
 def coupled(paths):
-    out = [pair_mode(paths, c, "pair") for c in CORNERS]
+    out = [pair_mode(paths, c, "pair") for c in ("TT", "SS")]
+    out.append(pair_mode(paths, "FF", "pair", enable_s=SECOND_START_S))
     return out + [
         pair_mode(paths, "TT", "pair_passive", probes=PASSIVE),
         pair_mode(paths, "TT", "pair_active", probes=ACTIVE),
@@ -66,7 +75,7 @@ def package(paths):
                 wire_mm=3.0,
                 trace_mm=30.0,
                 aggressor=True,
-                aggressor_s=2.0e-6,
+                aggressor_s=2.1e-6,
             )
         )
     out.append(
@@ -77,7 +86,7 @@ def package(paths):
             wire_mm=3.0,
             trace_mm=30.0,
             aggressor=True,
-            aggressor_s=2.0e-6,
+            aggressor_s=2.1e-6,
             epad=True,
         )
     )
@@ -103,26 +112,33 @@ def launch(paths):
 
 
 def edges(paths):
+    supply = {"launch": "edge", "enable_s": 0.0, **AS_DRAWN}
+    ramps = {"100ns": 100e-9, "300ns": 300e-9, "1000ns": 1.0e-6}
+    slow = {"4800ns": 4.8e-6, "5000ns": 5.0e-6, "5200ns": 5.2e-6}
+    bare = {"cycles": 36, "sentinel": False, **supply}
+    late = {"enable_s": 25.0e-6, **AS_DRAWN}
     return [
-        autonomous(
-            paths,
-            "TT",
-            f"edge_{int(ramp * 1e9)}ns",
-            launch="edge",
-            enable_s=0.0,
-            ramp_s=ramp,
-            cycles=12,
-            **AS_DRAWN,
-        )
-        for ramp in (100e-9, 300e-9, 1.0e-6)
-    ] + [
-        autonomous(
-            paths, "TT", "edge_long", launch="edge", enable_s=0.0, cycles=36, **AS_DRAWN
+        *(
+            autonomous(paths, "TT", f"edge_{n}", ramp_s=t, cycles=12, **supply)
+            for n, t in ramps.items()
         ),
-        autonomous(paths, "TT", "late_enable", enable_s=25.0e-6, **AS_DRAWN),
-        autonomous(paths, "SS", "late_enable", enable_s=25.0e-6, **AS_DRAWN),
-        autonomous(paths, "FF", "late_enable", enable_s=25.0e-6, **AS_DRAWN),
+        *(
+            autonomous(paths, "TT", f"edge_long_bare_{n}", ramp_s=t, **bare)
+            for n, t in slow.items()
+        ),
+        autonomous(paths, "TT", "edge_long", cycles=36, **supply),
+        *(autonomous(paths, c, "late_enable", **late) for c in CORNERS),
     ]
+
+
+def star_sweep(paths):
+    out = []
+    for name, extra in (("open", AS_DRAWN), ("parked", {})):
+        held = {**extra, "star_drive_ohm": 0.0, "star_release_s": 0.0}
+        for volt in (0.76, 0.78, 0.80, 0.82, 0.84, 0.86, 0.88):
+            tag = f"sweep_{name}_{int(1000 * volt)}mV"
+            out.append(autonomous(paths, "TT", tag, star_settled_v=volt, **held))
+    return out
 
 
 def star_window(paths):
@@ -207,13 +223,13 @@ def reversal(paths):
     out = []
     for corner in CORNERS:
         case = autonomous(
-            paths, corner, "dir", bias=DIR_BIAS, group="dir", cycles=14.5, steps=250
+            paths, corner, "dir", bias=DIR_BIAS, group="dir", cycles=18.5, steps=250
         )
         out.append(replace(case, reverse_s=case.enable_s + 6.1e-6))
     return out
 
 
-def reversal_fix(paths):
+def matched(paths):
     out = []
     for case in reversal(paths):
         trim = list(case.board_trim_pf)
@@ -230,19 +246,71 @@ def reversal_fix(paths):
     return out
 
 
+def reversal_fix(paths):
+    shift = SECOND_START_S - 6.0e-6
+    return [
+        replace(c, enable_s=c.enable_s + shift, reverse_s=c.reverse_s + shift)
+        if c.corner == "FF"
+        else c
+        for c in matched(paths)
+    ]
+
+
+def hot_launch(paths):
+    hot = next(c for c in reversal(paths) if c.corner == "FF")
+    gap = hot.board_trim_pf[3] - hot.board_trim_pf[1]
+    out = []
+    grid = product((6.0e-6, SECOND_START_S), (1.80, 1.85, 1.90, 1.95), CORE_SHARES)
+    for start, vdd, share in grid:
+        moved = round(gap * share / 100, 3)
+        trim = (*hot.board_trim_pf[:3], round(hot.board_trim_pf[3] - moved, 3))
+        tag = f"hot_{round(100 * vdd)}_{share}pct"
+        out.append(
+            replace(
+                hot,
+                tag=tag if start == 6.0e-6 else f"{tag}_second",
+                vdd=vdd,
+                enable_s=start,
+                board_trim_pf=trim,
+                core_match_pf=(0.0, 0.0, 0.0, moved),
+                reverse_s=1.0,
+                cycles=12,
+            )
+        )
+    return out
+
+
 def reversal_hot(paths):
-    hot = next(c for c in reversal_fix(paths) if c.corner == "FF")
+    hot = next(c for c in matched(paths) if c.corner == "FF")
     return [replace(hot, tag=f"dir_hot_{int(100 * v)}", vdd=v) for v in (1.6, 1.7, 1.8)]
 
 
 def reversal_phase(paths):
     out = []
-    for case in reversal_fix(paths):
+    for case in matched(paths):
         if case.corner == "FF":
             case = replace(case, vdd=1.6)
         for shift in (0.2, 0.4, 0.6, 0.8):
             tag = case.tag.replace("dir_matched_", f"dir_late{int(shift * 1000)}ns_")
             out.append(replace(case, tag=tag, reverse_s=case.reverse_s + shift * 1e-6))
+    return out
+
+
+def reversal_gated(paths):
+    return [
+        replace(c, tag=c.tag.replace("dir_late", "dir_gated"), dir_req_gate_p0_low=True)
+        for c in reversal_phase(paths)
+    ]
+
+
+def reversal_aperture(paths):
+    out = []
+    for case in reversal_gated(paths)[::4]:
+        start = case.reverse_s - 0.2e-6 + LATCH_CLOSES_S[case.corner]
+        for shift in (-4, -2, 0, 2):
+            sign = "m" if shift < 0 else "p"
+            tag = f"dir_aperture_{sign}{abs(shift)}ns_{case.corner}"
+            out.append(replace(case, tag=tag, reverse_s=start + shift * 1e-9))
     return out
 
 
@@ -267,7 +335,11 @@ SUITES = {
     "ready": ready,
     "unsynced": unsynced,
     "reversal_phase": reversal_phase,
+    "reversal_gated": reversal_gated,
+    "reversal_aperture": reversal_aperture,
     "reversal_hot": reversal_hot,
+    "hot_launch": hot_launch,
+    "star_sweep": star_sweep,
     "tolerance": tolerance,
     "light_star": light_star,
     "park_only": park_only,

@@ -1,10 +1,15 @@
+import hashlib
 import json
 import os
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
+
+
+ANALYSIS = ("engine", "energy", "measure", "metrology", "reversal", "silicon")
 
 
 def available_gb():
@@ -16,15 +21,11 @@ def available_gb():
 
 
 def allowed_workers(load, limit):
-    if load < 8:
-        return min(3, limit)
-    if load < 10:
-        return min(2, limit)
-    return 1
+    return min(2, limit) if load < 10 else 1
 
 
 class Governor:
-    def __init__(self, limit=3, floor_gb=12.0):
+    def __init__(self, limit, floor_gb):
         self.limit, self.floor_gb = limit, floor_gb
         self.active, self.lock, self.wake = 0, threading.Lock(), threading.Event()
 
@@ -70,17 +71,26 @@ def load(paths, tag):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def run_all(paths, cases, worker, limit=3):
-    governor = Governor(limit)
+def analysis_key():
+    folder = Path(__file__).parent
+    text = b"".join((folder / f"{name}.py").read_bytes() for name in ANALYSIS)
+    return hashlib.sha256(text).hexdigest()
+
+
+ANALYSIS_SHA256 = analysis_key()
+
+
+def reusable(done, token):
+    return bool(done) and all(done.get(k) == v for k, v in token.items())
+
+
+def run_all(paths, cases, key, worker, limit=2, floor_gb=12.0):
+    governor = Governor(limit, floor_gb)
 
     def one(case):
+        token = {"input_sha256": key(case), "analysis_sha256": ANALYSIS_SHA256}
         done = load(paths, case.tag)
-        defaults = clean(type(case)(case.tag).record())
-        if (
-            done
-            and "error" not in done
-            and {**defaults, **done["case"]} == clean(case.record())
-        ):
+        if reusable(done, token) and done.get("error_kind") in (None, "StepError"):
             return done
         with governor:
             try:
@@ -91,8 +101,10 @@ def run_all(paths, cases, worker, limit=3):
                     "tag": case.tag,
                     "case": case.record(),
                     "passed": False,
-                    "error": f"{type(error).__name__}: {str(error)[-400:]}",
+                    "error_kind": type(error).__name__,
+                    "error": str(error)[-400:],
                 }
+        result.update(token)
         store(paths, result)
         print(brief(result), flush=True)
         return result
@@ -103,20 +115,24 @@ def run_all(paths, cases, worker, limit=3):
 
 def brief(result):
     if "error" in result:
-        return f"RUN_ERROR {result['tag']}: {result['error'][:300]}"
+        return f"RUN_ERROR {result['tag']}: {result['error_kind']}: {result['error'][:300]}"
     energy, steady, logic = (result.get(k) or {} for k in ("energy", "steady", "logic"))
     fields = {
         "ok": result.get("passed"),
+        "failed": [k for k, v in result.get("verdicts", {}).items() if not v],
         "f": result.get("freq_MHz"),
         "slips": result.get("slips"),
         "E": energy.get("E_bat_fJ"),
+        "Etot": energy.get("E_total_fJ"),
         "res%": energy.get("residual_pct"),
+        "resbat%": energy.get("residual_bat_pct"),
         "gap": [result.get("gap_min_deg"), result.get("gap_max_deg")],
         "perr": result.get("phase_error_deg"),
         "werr": logic.get("word_errors"),
         "bad": logic.get("bad_rails"),
         "worst": logic.get("worst_rail_mV"),
         "pad": [steady.get("pad_min_mV"), steady.get("pad_max_mV")],
+        "home": result.get("direction", {}).get("returned_home"),
         "wall": result.get("meta", {}).get("wall_s"),
     }
 

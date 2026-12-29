@@ -1,3 +1,4 @@
+import hashlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -56,6 +57,7 @@ class Case:
     trim_code: tuple = (15, 15, 15, 15)
     core_match_pf: tuple = (0.0, 0.0, 0.0, 0.0)
     crossbar: bool = False
+    dir_req_gate_p0_low: bool = False
     reverse_s: float = 1.0
     observer: bool = False
     aggressor: bool = False
@@ -86,6 +88,26 @@ class Case:
         return out
 
 
+@dataclass(frozen=True)
+class Deck:
+    net: Netlist
+    coil: object
+    header: list
+    control: list
+    common: str
+    solvers: tuple
+    inputs: tuple
+
+    def key(self):
+        parts = [*self.header, *self.net.lines, *self.net.saves(), *self.control]
+        text = "\n".join([*parts, self.common, *self.solvers, *self.inputs])
+        return hashlib.sha256(text.encode()).hexdigest()
+
+
+def file_sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def build(case, paths, core):
     net = Netlist()
     coil = emit_board(net, case)
@@ -100,48 +122,36 @@ def build(case, paths, core):
     return net, coil
 
 
-def simulate(case, paths, core, timeout=480):
+def prepare(case, paths, core):
     net, coil = build(case, paths, core)
     period = 1.0 / case.freq_hz
-    stop = case.cycles * period + case.enable_s
-    step = period / case.steps
-    control = [f"tran {step:.12e} {stop:.12e} 0 {step:.12e}"]
-    header, common = (
-        model_header(paths, case.corner, case.temp),
-        f"maxord=2 gmin=1e-14 reltol=8e-5 abstol={case.abstol} chgtol=5e-14 trtol=20 itl4=60 {case.options}",
+    stop, step = case.cycles * period + case.enable_s, period / case.steps
+    return Deck(
+        net=net,
+        coil=coil,
+        header=model_header(paths, case.corner, case.temp),
+        control=[f"tran {step:.12e} {stop:.12e} 0 {step:.12e}"],
+        common=f"maxord=2 gmin=1e-14 reltol=8e-5 abstol={case.abstol} chgtol=5e-14 trtol=20 itl4=60 {case.options}",
+        solvers=(f"method={case.method}", *RETRIES),
+        inputs=(file_sha256(case.coil_json),) if case.coil_json else (),
     )
-    for attempt, solver in enumerate((f"method={case.method}", *RETRIES)):
+
+
+def simulate(case, paths, deck, timeout=480):
+    for attempt, solver in enumerate(deck.solvers):
         try:
             data, meta = run_deck(
                 paths,
                 case.tag,
-                header,
-                net.lines,
-                net.saves(),
-                control,
+                deck.header,
+                deck.net.lines,
+                deck.net.saves(),
+                deck.control,
                 timeout,
-                f"{common} {solver}",
+                f"{deck.common} {solver}",
             )
         except StepError:
-            if attempt == len(RETRIES):
+            if attempt == len(deck.solvers) - 1:
                 raise
             continue
-        meta.update(attempt=attempt, solver=solver)
-        break
-    return net, Trace(data), meta, coil
-
-
-def operating_point(case, paths, core, timeout=600):
-    net, coil = build(case, paths, core)
-    options = "gmin=1e-13 reltol=1e-4 abstol=1e-10"
-    data, meta = run_deck(
-        paths,
-        case.tag,
-        model_header(paths, case.corner, case.temp),
-        net.lines,
-        net.saves(),
-        ["op"],
-        timeout,
-        options,
-    )
-    return net, data, meta, coil
+        return Trace(data), {**meta, "attempt": attempt, "solver": solver}

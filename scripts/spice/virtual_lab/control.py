@@ -83,6 +83,21 @@ def emit_trim(net, case):
             net.save(plate)
 
 
+def emit_request_gate(net):
+    net.raw(
+        wide("rgn", "p0low", "d_ck0", "0", 4),
+        wide("rgp", "p0low", "d_ck0", "drv", 0.5, True, "drv"),
+        *inverter("rgb", "p0low", "p0lowb", 2, "drv"),
+        wide("rgin", "reqs", "p0low", "ctl", 2),
+        wide("rgip", "reqs", "p0lowb", "ctl", 4, True, "drv"),
+        *inverter("rgs", "reqs", "reqsb", 2, "drv"),
+        *inverter("rgq", "reqsb", "ctlq", 2, "drv"),
+        wide("rgfn", "reqs", "p0lowb", "ctlq", 1),
+        wide("rgfp", "reqs", "p0low", "ctlq", 2, True, "drv"),
+    )
+    net.save("p0low", "reqs", "ctlq")
+
+
 def emit_direction(net, case):
     drives, width = [], 360
     net.source(
@@ -99,9 +114,12 @@ def emit_direction(net, case):
             wide(f"zc{len(drives)}", d, g, s, w, pmos, "drv" if pmos else "0")
         )
 
-    one, three = "d_ck1", "d_ck3"
+    one, three, request = "d_ck1", "d_ck3", "ctl"
+    if case.dir_req_gate_p0_low:
+        emit_request_gate(net)
+        request = "ctlq"
     for gate, up, down in (
-        ("ctl", "nena", "zm1"),
+        (request, "nena", "zm1"),
         ("d_ck0", "zm1", "zm2"),
         ("dirb", "zm2", "0"),
     ):
@@ -116,8 +134,8 @@ def emit_direction(net, case):
     tr("refd", "refd", "drv", 4, True)
     tr("cmpb", "refd", "drv", 4, True)
     tr("cmpb", "ena", "drv", 1.5, True)
-    tr("nctl", "ctl", "0", 1)
-    tr("nctl", "ctl", "drv", 2, True)
+    tr("nctl", request, "0", 1)
+    tr("nctl", request, "drv", 2, True)
     tr("req", "nctl", "0", 3)
     tr("req", "cmpb", "drv", 4, True)
     tr("req", "n0", "0", 0.4)
@@ -171,12 +189,12 @@ def emit_observer(net):
 
 def emit_aggressor(net, case):
     start, period = case.aggressor_s, 1.37e-6
+    pulse = f"PULSE(0 {case.vio} {start:.9g} 0.5n 0.5n {period / 2:.9g} {period:.9g})"
+    net.source("agg", "agg", "0", pulse, "aggressor_gate")
+    net.port("aggi", "agg", "aggi", "aggressor_gate")
     net.raw(
-        f"Vagg agg 0 PULSE(0 {case.vio} {start:.9g} 0.5n 0.5n {period / 2:.9g} {period:.9g})"
-    )
-    net.raw(
-        mos("aggn", "e_dat", "agg", "0", 25, m=8, family="6p0"),
-        mos("aggp", "e_dat", "agg", "vioa", 25, True, "vioa", 20, family="6p0"),
+        mos("aggn", "e_dat", "aggi", "0", 25, m=8, family="6p0"),
+        mos("aggp", "e_dat", "aggi", "vioa", 25, True, "vioa", 20, family="6p0"),
     )
 
 

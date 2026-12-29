@@ -1,6 +1,7 @@
 import json
 from dataclasses import asdict, dataclass
-from math import cos, cosh, hypot, pi, sin, sinh, sqrt
+from math import cos, cosh, hypot, isfinite, pi, sin, sinh, sqrt
+from pathlib import Path
 
 MU0 = 4e-7 * pi
 EPS0 = 8.8541878128e-12
@@ -115,69 +116,119 @@ def wind(kind, temp_c, target_h):
 
 EM3D_SCHEMA = "recant.em3d_resonator.v1"
 EM3D_DOMAIN = "wound_coil_1mhz"
-EM3D_FIELDS = ("l_h", "r_ac_ohm", "r_dc_ohm", "c_p_f", "q_eff", "f_srf_hz")
+EM3D_FIELDS = (
+    "f_hz",
+    "l_h",
+    "r_ac_ohm",
+    "r_dc_ohm",
+    "c_p_f",
+    "q_eff",
+    "f_srf_hz",
+    "q_thermal_derated",
+)
+EM3D_BUNDLES = ("entries", "resonators")
+Q_BASES = ("port_with_cp", "winding_before_cp")
+TARGET_HZ = 1.0e6
+FREQ_TOLERANCE = 1e-3
+SOLVER_ERR_LIMIT_PCT = 5.0
+LOSSLESS_OHM = 1e15
 
 
 class CoilRecordError(ValueError):
     pass
 
 
-def select_record(document, coil_id):
+def number(record, key, lowest=0.0, strict=True):
+    value = record.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise CoilRecordError(f"{key} must be a number")
+    if not isfinite(value) or value < lowest or (strict and value == lowest):
+        raise CoilRecordError(f"{key} is out of range: {value}")
+    return float(value)
+
+
+def record_id(record):
+    names = {record[key] for key in ("id", "coil_id") if key in record}
+    if len(names) > 1:
+        raise CoilRecordError(f"id and coil_id disagree: {sorted(names)}")
+    return names.pop() if names else None
+
+
+def select_record(document, coil_id=None):
     if not isinstance(document, dict) or document.get("schema_version") != EM3D_SCHEMA:
         raise CoilRecordError(f"schema_version must be {EM3D_SCHEMA}")
-    if "entries" not in document:
-        if coil_id is not None and document.get("coil_id") != coil_id:
-            raise CoilRecordError(f"the record is not coil {coil_id}")
-        if document.get("verified_by_exact_pde") is not True:
-            raise CoilRecordError("verified_by_exact_pde must be true")
-        return document
-    entries = document["entries"]
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        raise CoilRecordError("entries must be a list of objects")
-    wound = [e for e in entries if e.get("domain") == EM3D_DOMAIN]
+    bundles = [key for key in EM3D_BUNDLES if key in document]
+    if len(bundles) > 1:
+        raise CoilRecordError(f"use only one of {bundles}")
+    pool = document[bundles[0]] if bundles else [document]
+    if not isinstance(pool, list) or not all(isinstance(e, dict) for e in pool):
+        raise CoilRecordError(f"{bundles[0]} must be a list of objects")
+    names = [record_id(e) for e in pool]
     if coil_id is not None:
-        wound = [e for e in wound if e.get("coil_id") == coil_id]
-        if len(wound) != 1:
-            raise CoilRecordError(
-                f"coil {coil_id} matches {len(wound)} {EM3D_DOMAIN} entries"
-            )
+        pool = [e for e, name in zip(pool, names) if name == coil_id]
+    wound = [e for e in pool if e.get("domain") == EM3D_DOMAIN]
     verified = [e for e in wound if e.get("verified_by_exact_pde") is True]
-    if len(verified) != 1:
-        names = [e.get("coil_id") for e in verified]
+    if len(wound) != 1 and coil_id is not None or len(verified) != 1:
         raise CoilRecordError(
-            f"{len(verified)} verified {EM3D_DOMAIN} entries {names}: select one with coil_id"
+            f"need one verified {EM3D_DOMAIN} record: found {len(pool)} candidates, "
+            f"{len(wound)} in the domain, {len(verified)} verified "
+            f"{[record_id(e) for e in verified]}"
         )
     return verified[0]
 
 
-def from_em3d(path, temp_c, coil_id=None):
-    record = select_record(json.loads(path.read_text()), coil_id)
-    values = {}
-    for key in EM3D_FIELDS:
-        value = record.get(key)
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not 0 < value < float("inf")
-        ):
-            raise CoilRecordError(f"{key} must be a positive finite number")
-        values[key] = float(value)
-    if values["r_ac_ohm"] < values["r_dc_ohm"]:
-        raise CoilRecordError("r_ac_ohm is below r_dc_ohm")
-    srf = 1 / (2 * pi * sqrt(values["l_h"] * values["c_p_f"]))
-    if abs(srf / values["f_srf_hz"] - 1) > 0.05:
-        raise CoilRecordError(f"f_srf_hz disagrees with l_h and c_p_f: {srf:.6g} Hz")
-    reactance = OMEGA * values["l_h"]
-    excess = 1 / values["q_eff"] - values["r_ac_ohm"] / reactance
-    if excess < -0.05 / values["q_eff"]:
+def read_document(path):
+    return json.loads(Path(path).read_text())
+
+
+def verified_ids(path):
+    document = read_document(path)
+    pool = next((document[k] for k in EM3D_BUNDLES if k in document), [document])
+    return [
+        record_id(e)
+        for e in pool
+        if e.get("domain") == EM3D_DOMAIN and e.get("verified_by_exact_pde") is True
+    ]
+
+
+def core_loss_ohm(omega, l_h, rac_ohm, cp_f, q_eff):
+    series = 1 / complex(rac_ohm, omega * l_h)
+    excess = (-series.imag - omega * cp_f) / q_eff - series.real
+    if excess < -0.01 * series.real:
         raise CoilRecordError("q_eff is higher than r_ac_ohm permits")
-    rcore = reactance / excess if excess > 1e-3 / values["q_eff"] else 1e15
-    reference = float(record.get("temp_c", 27))
-    rac = values["r_ac_ohm"] + values["r_dc_ohm"] * 0.00393 * (temp_c - reference)
-    turns = float(record.get("turns", 1))
-    return Coil(
-        "em3d", temp_c, turns, values["l_h"], rac, rcore, values["c_p_f"], 0.95, 0.0
+    return 1 / excess if excess > 1e-6 * series.real else LOSSLESS_OHM
+
+
+def from_em3d(path, temp_c, coil_id=None):
+    record = select_record(read_document(path), coil_id)
+    f_hz, l_h, rac, rdc, cp_f, q_eff, f_srf, _ = (
+        number(record, k) for k in EM3D_FIELDS
     )
+    if abs(f_hz / TARGET_HZ - 1) > FREQ_TOLERANCE:
+        raise CoilRecordError(f"f_hz must be {TARGET_HZ:.6g}: {f_hz:.6g}")
+    if number(record, "solver_err_pct", strict=False) > SOLVER_ERR_LIMIT_PCT:
+        raise CoilRecordError(f"solver_err_pct is above {SOLVER_ERR_LIMIT_PCT}")
+    if rac < rdc:
+        raise CoilRecordError("r_ac_ohm is below r_dc_ohm")
+    srf = 1 / (2 * pi * sqrt(l_h * cp_f))
+    if abs(srf / f_srf - 1) > 0.05:
+        raise CoilRecordError(f"f_srf_hz disagrees with l_h and c_p_f: {srf:.6g} Hz")
+    omega = 2 * pi * f_hz
+    if "q_winding" in record:
+        winding = omega * l_h / rac
+        if abs(number(record, "q_winding") / winding - 1) > 0.01:
+            raise CoilRecordError(
+                f"q_winding disagrees with l_h and r_ac_ohm: {winding:.6g}"
+            )
+    basis = record.get("q_eff_basis")
+    if basis not in Q_BASES:
+        raise CoilRecordError(f"q_eff_basis must be one of {Q_BASES}")
+    seen_cp = cp_f if basis == "port_with_cp" else 0.0
+    rcore = core_loss_ohm(omega, l_h, rac, seen_cp, q_eff)
+    reference = number(record, "temp_c", -273.15) if "temp_c" in record else 27.0
+    turns = float(record.get("design", {}).get("turns", record.get("turns", 1)))
+    rac += rdc * 0.00393 * (temp_c - reference)
+    return Coil("em3d", temp_c, turns, l_h, rac, rcore, cp_f, 0.95, 0.0)
 
 
 def degrade(coil, factor):

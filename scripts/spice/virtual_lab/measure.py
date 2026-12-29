@@ -1,10 +1,9 @@
 import numpy as np
 
-from .engine import ledger
+from .energy import closes, energy, judge
 from .package import CLOCK_PADS
-from .silicon import SLOTS_PER_ROW, decode, rail_errors, run_dot
+from .silicon import decode, rail_errors, run_dot
 
-SUPPLIES = ("vcore", "vpil")
 FORWARD_V = 0.2
 ENERGY_CYCLES = 12
 LATE_CYCLES = 6
@@ -19,12 +18,11 @@ def phase_edges(trace, case, release):
     return up, down
 
 
-def cycle_table(up, down, period, reverse=False):
-    order = (0, 3, 2, 1) if reverse else (0, 1, 2, 3)
+def cycle_table(up, down, period):
     rows = []
     for a, b in zip(up[0], up[0][1:]):
         marks, clean = [a], 0.70 * period < b - a < 1.35 * period
-        for k in order[1:]:
+        for k in (1, 2, 3):
             hits = up[k][(up[k] >= a) & (up[k] < b)]
             clean &= len(hits) == 1
             marks.append(hits[0] if len(hits) else np.nan)
@@ -160,24 +158,7 @@ def idle_state(trace, case):
     }
 
 
-def energy(net, trace, a, b, cycles, case):
-    book = ledger(net, trace, a, b)
-    scale = 1e15 / (cycles * case.rows * SLOTS_PER_ROW)
-    out = {
-        f"{kind}_{name}_fJ": value * scale
-        for kind in ("source", "loss", "stored", "ports")
-        for name, value in book[f"{kind}_J"].items()
-    }
-    out["residual_pct"] = book["residual_pct"]
-    out["E_bat_fJ"] = out.get("source_battery_fJ", 0.0)
-    for rail in SUPPLIES:
-        watts = trace.v(f"b_{rail}") - trace.v("pgnd")
-        amps = trace.i(f"lw{1 if rail == 'vcore' else 29}")
-        out[f"rail_{rail}_fJ"] = trace.work(watts, amps, a, b) * scale
-    return out
-
-
-def summarize(net, trace, case, meta, coil, skip=8, tail=0):
+def summarize(net, trace, case, meta, coil, skip=8):
     period = 1 / case.freq_hz
     drops = launch_release(trace, case)
     out = {
@@ -201,14 +182,14 @@ def summarize(net, trace, case, meta, coil, skip=8, tail=0):
     release = drops["init"] - 5e-9 if out["launch_pulse"] else case.ramp_s
     up, down = phase_edges(trace, case, release)
     rows = cycle_table(up, down, period)
-    used = rows[skip : len(rows) - tail]
+    used = rows[skip:]
     out["rotation"] = rotation(rows)
     out["cycles_seen"] = len(rows)
     out["started"] = min(swing) > 0.6 * case.vdd
     if len(used) < 3 or not all(np.isfinite(r["peak"]) for r in used):
         out["steady"] = stress(trace, case, trace.t[-1] - 4 * period, trace.t[-1])
-        out.update(passed=False, slips=sum(not r["clean"] for r in rows))
-        return out
+        out["slips"] = sum(not r["clean"] for r in rows)
+        return judge(out, launch=out["launch_pulse"], window=False)
     a, b = used[0]["start"], used[-1]["stop"]
     freq = len(used) / (b - a)
     gaps = np.array([r["gaps"] for r in used])
@@ -243,10 +224,10 @@ def summarize(net, trace, case, meta, coil, skip=8, tail=0):
     ]
     drift = (out["star_V"][2] - out["star_V"][1]) / (b - a)
     out["star_net_uA"] = 9.4e-9 * drift * 1e6
-    out["passed"] = bool(
-        out["launch_pulse"]
-        and not out["slips"]
-        and not out["logic"]["word_errors"]
-        and not out["logic"]["bad_rails"]
+    return judge(
+        out,
+        launch=out["launch_pulse"],
+        edges=not out["slips"],
+        logic=not out["logic"]["word_errors"] and not out["logic"]["bad_rails"],
+        energy=closes(out["energy"]),
     )
-    return out

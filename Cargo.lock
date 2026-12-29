@@ -238,6 +238,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-pss"
+version = "0.1.0"
+dependencies = [
+ "recant-netlist",
+]
+
+[[package]]
 name = "recant-sim"
 version = "0.1.0"
 

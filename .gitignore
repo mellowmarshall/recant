@@ -13,3 +13,11 @@ target/
 # Plans and working docs stay untracked
 docs/
 plans/
+
+/.lab.lock
+/lab.db
+/lab.db-*
+/lab_runs.jsonl
+/lab_cards.jsonl
+/lab_edges.jsonl
+/cards/*.json

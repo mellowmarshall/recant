@@ -116,7 +116,12 @@ def source(result, which):
 def build(directory, results):
     directory.mkdir(parents=True)
     src = Path(__file__).resolve().parents[2] / "formal/reversible_discovery"
-    for name in ("Reversible.lean", "Transformer.lean", "lean-toolchain", "lakefile.toml"):
+    for name in (
+        "Reversible.lean",
+        "Transformer.lean",
+        "lean-toolchain",
+        "lakefile.toml",
+    ):
         shutil.copyfile(src / name, directory / name)
     modules = []
     for result in results:

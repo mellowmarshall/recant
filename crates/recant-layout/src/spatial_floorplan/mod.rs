@@ -2,17 +2,35 @@
 
 mod benchmarks;
 mod cost;
+mod etg_gate;
+pub mod fm;
+mod fm_balance;
+mod fm_pass;
 mod geometry;
+mod hpwl_ils;
+mod hpwl_refine;
+mod legalize_2d;
+mod place_2d;
 mod report;
 mod search;
+mod v2;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::spatial_links::{SpatialLinkType, TierCoord};
 pub use benchmarks::canonical_suite;
+pub use etg_gate::{
+    VerifiedFloorplanSolution, analyze_with_etg_gate, optimize_floorplan_analyzed,
+    optimize_floorplan_verified, verify_with_etg_gate,
+};
+pub use fm::{
+    FmConfig, FmGraph, FmHyperedge, FmResult, MAX_BALANCE_TOL_BPS, MAX_FM_PASSES, MAX_FM_STARTS,
+    bipartition_fm,
+};
 use geometry::Problem;
 pub use report::{FloorplanReport, render_report};
+pub use v2::{FmHpwlConfig, HypergraphFloorplanResult, optimize_hypergraph};
 
 #[doc = "Maximum number of rectangles in a placement."]
 pub const MAX_ISLANDS: usize = 64;

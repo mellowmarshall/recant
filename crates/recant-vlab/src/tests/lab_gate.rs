@@ -54,24 +54,46 @@ fn dead_edge_card() -> Value {
     })
 }
 
+fn dead_deck_vio_card() -> Value {
+    json!({
+        "card_id": "DEAD-VIO-1",
+        "kind": "DEAD",
+        "domain": "virtual-lab",
+        "title": "High IO supply stress",
+        "summary": "Deck vio >= 5 V overstresses standard IO",
+        "root_cause": "Gate oxide overvoltage",
+        "reopen_condition": "Verified thick-oxide IO cell across corners",
+        "measured": {
+            "match_rules": [{
+                "name": "high_vio",
+                "all": [{"field": "vio", "gte": 5}]
+            }]
+        }
+    })
+}
+
 #[test]
-fn extract_inputs_normalizes_operating_parameters_and_tags() {
+fn extract_inputs_matches_ingest_params_and_preserves_deck_fields() {
     let mut flat = case();
     flat["tag"] = json!("run-a");
-    flat["coil_json"] = json!("/local/only/path.json");
-    flat["coil_id"] = json!("winding-a");
-    let mut inner = case();
+    flat["coil_json"] = json!("catalog/local.json");
+    flat["vio"] = json!(5.5);
+    flat["options"] = json!("trtol=7 reltol=3e-5");
+    flat["steps"] = json!(400);
+    flat["esd_ohm"] = json!(120.0);
+    flat["well_ohm"] = json!(80.0);
+
+    let mut inner = flat.clone();
     inner["tag"] = json!("run-b");
     inner["vdd"] = json!(1.80);
     inner["freq_hz"] = json!(1000000);
-    inner["temp"] = json!(27.0);
-    inner["coil_id"] = json!("winding-a");
     let wrapped = json!({
         "domain": "virtual-lab",
         "pdk": "gf180",
         "tags": ["edge-launch", "Edge-Launch", "slow-ramp"],
         "case": inner
     });
+
     let a = extract_inputs(&flat).unwrap();
     let b = extract_inputs(&wrapped).unwrap();
     assert_eq!(a.domain, "virtual-lab");
@@ -79,28 +101,30 @@ fn extract_inputs_normalizes_operating_parameters_and_tags() {
     assert_eq!(a.corner, "TT");
     assert_eq!(b.tags, vec!["edge-launch", "slow-ramp"]);
     assert_eq!(a.params, b.params);
-    assert_eq!(a.params["temp_c"], json!(27));
-    assert_eq!(a.params["f_hz"], json!(1000000));
-    assert_eq!(a.params["stimulus"], json!("all_zero"));
-    assert_eq!(a.params["endurance_required"], json!(true));
-    assert_eq!(a.params["resonator"], json!("winding-a"));
+    assert_eq!(
+        a.params,
+        recant_lab::virtual_lab_params(&flat, None).unwrap()
+    );
+    assert_eq!(
+        recant_lab::compute_params_hash(&a.params).unwrap(),
+        recant_lab::compute_params_hash(&recant_lab::virtual_lab_params(&wrapped, None).unwrap())
+            .unwrap()
+    );
+    assert_eq!(a.params["vio"], json!(5.5));
+    assert_eq!(a.params["options"], json!("trtol=7 reltol=3e-5"));
+    assert_eq!(a.params["steps"], json!(400));
+    assert_eq!(a.params["esd_ohm"], json!(120));
+    assert_eq!(a.params["well_ohm"], json!(80));
     assert!(a.params.get("coil_json").is_none());
     assert!(a.params.get("tag").is_none());
 
-    let mut other_coil = flat.clone();
-    other_coil["coil_id"] = json!("winding-b");
-    let c = extract_inputs(&other_coil).unwrap();
+    let mut other_options = flat.clone();
+    other_options["options"] = json!("trtol=3");
+    let c = extract_inputs(&other_options).unwrap();
     assert_ne!(
         recant_lab::compute_params_hash(&a.params).unwrap(),
         recant_lab::compute_params_hash(&c.params).unwrap()
     );
-
-    let mut ff = case();
-    ff["corner"] = json!("FF");
-    assert_eq!(extract_inputs(&ff).unwrap().params["temp_c"], json!(125));
-    let mut ss = case();
-    ss["corner"] = json!("SS");
-    assert_eq!(extract_inputs(&ss).unwrap().params["temp_c"], json!(-40));
 
     assert!(matches!(
         extract_inputs(&json!([])),
@@ -110,13 +134,37 @@ fn extract_inputs_normalizes_operating_parameters_and_tags() {
         extract_inputs(&json!({"case": case(), "tags": [123]})),
         Err(LabGateError::InvalidInput(_))
     ));
+    let mut bad_flat = case();
+    bad_flat["tags"] = json!(["a"]);
+    assert!(matches!(
+        extract_inputs(&bad_flat),
+        Err(LabGateError::InvalidInput(_))
+    ));
+    let overflow: Value = serde_json::from_str(&format!(
+        r#"{{"case":{}}}"#,
+        case()
+            .to_string()
+            .replace("\"vdd\":1.8", "\"vdd\":1.8,\"quad_limit_deg\":1e999")
+    ))
+    .unwrap();
+    assert!(matches!(
+        extract_inputs(&overflow),
+        Err(LabGateError::InvalidInput(_))
+    ));
 }
 
 #[test]
-fn missing_db_with_populated_mirrors_fails_closed_and_empty_passes() {
+fn missing_root_populated_mirrors_and_orphaned_sidecars_fail_closed() {
+    let parent = TempDir::new("missing-root");
+    let nonexistent = parent.path().join("does-not-exist");
+    let c = case();
+    assert!(matches!(
+        screen(&nonexistent, &c),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+
     let dir = TempDir::new("missing-db");
     let root = dir.path();
-    let c = case();
     let clear = screen(root, &c).unwrap();
     assert_eq!(clear["blocked"], false);
     assert_eq!(clear["dead_cards"], json!([]));
@@ -143,6 +191,23 @@ fn missing_db_with_populated_mirrors_fails_closed_and_empty_passes() {
         fs::remove_dir(&p).unwrap();
     }
 
+    for sidecar in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
+        let p = root.join(sidecar);
+        fs::write(&p, b"wal-bytes").unwrap();
+        let err = screen(root, &c).unwrap_err();
+        assert!(
+            matches!(err, LabGateError::MissingDbWithMirrors(_))
+                && err.to_string().contains(sidecar)
+                && err.to_string().contains("recant-lab rebuild"),
+            "{err}"
+        );
+        assert!(matches!(
+            log_verdict(root, "r-sidecar", &c, &json!({"passed": true}), false, None),
+            Err(LabGateError::MissingDbWithMirrors(_))
+        ));
+        fs::remove_file(&p).unwrap();
+    }
+
     let cards = root.join("cards");
     fs::create_dir(&cards).unwrap();
     assert_eq!(screen(root, &c).unwrap()["blocked"], false);
@@ -154,6 +219,10 @@ fn missing_db_with_populated_mirrors_fails_closed_and_empty_passes() {
             && err.to_string().contains("recant-lab rebuild"),
         "{err}"
     );
+    assert!(matches!(
+        log_verdict(root, "r-cards", &c, &json!({"passed": true}), false, None),
+        Err(LabGateError::MissingDbWithMirrors(_))
+    ));
 }
 
 #[cfg(unix)]
@@ -192,7 +261,7 @@ fn unreadable_mirrors_fail_closed_with_or_without_db() {
 }
 
 #[test]
-fn corrupt_db_and_out_of_sync_mirrors_fail_closed() {
+fn corrupt_db_and_missing_mirrors_fail_closed() {
     let dir = TempDir::new("corrupt");
     let root = dir.path();
     let c = case();
@@ -204,21 +273,17 @@ fn corrupt_db_and_out_of_sync_mirrors_fail_closed() {
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
 
-    let sync_dir = TempDir::new("out-of-sync");
-    recant_lab::init(sync_dir.path()).unwrap();
-    fs::write(
-        sync_dir.path().join("lab_runs.jsonl"),
-        b"{\"run_id\":\"x\"}\n",
-    )
-    .unwrap();
+    let missing_mirror = TempDir::new("missing-mirror");
+    recant_lab::init(missing_mirror.path()).unwrap();
+    fs::remove_file(missing_mirror.path().join("lab_runs.jsonl")).unwrap();
     assert!(matches!(
-        screen(sync_dir.path(), &c),
+        screen(missing_mirror.path(), &c),
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
 }
 
 #[test]
-fn log_verdict_enforces_dead_cards_and_prior_failures_fail_closed() {
+fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservation() {
     let dir = TempDir::new("log-verdict");
     let root = dir.path();
     let c = case();
@@ -257,13 +322,32 @@ fn log_verdict_enforces_dead_cards_and_prior_failures_fail_closed() {
         Err(LabGateError::BlockedWrite(_))
     ));
     assert!(matches!(
-        log_verdict(root, "vlab-second", &c, &pass_report, true, Some("todo")),
+        log_verdict(
+            root,
+            "vlab-second",
+            &c,
+            &pass_report,
+            true,
+            Some("place\u{200b}holder")
+        ),
         Err(LabGateError::BlockedWrite(_))
     ));
     assert!(matches!(
         log_verdict(root, &auto_id, &c, &pass_report, false, None),
         Err(LabGateError::BlockedWrite(_))
     ));
+    let altered_fail = json!({
+        "passed": false,
+        "window_cycles": 1,
+        "energy": {"residual_pct": 0.0}
+    });
+    assert!(matches!(
+        log_verdict(root, &auto_id, &c, &altered_fail, false, None),
+        Err(LabGateError::BlockedWrite(_))
+    ));
+    let queried = recant_lab::query(root, &recant_lab::Filters::default()).unwrap();
+    assert_eq!(queried["runs"][0]["metrics"]["window_cycles"], 100);
+    assert_eq!(queried["runs"][0]["metrics"]["residual_pct"], 12.5);
 
     let reopened = log_verdict(
         root,
@@ -283,6 +367,7 @@ fn log_verdict_enforces_dead_cards_and_prior_failures_fail_closed() {
     );
 
     recant_lab::log_card(root, dead_edge_card(), None).unwrap();
+    recant_lab::log_card(root, dead_deck_vio_card(), None).unwrap();
     let mut edge_case = case();
     edge_case["launch"] = json!("edge");
     edge_case["ramp_s"] = json!(2e-6);
@@ -293,6 +378,17 @@ fn log_verdict_enforces_dead_cards_and_prior_failures_fail_closed() {
         log_verdict(root, "vlab-edge-1", &edge_case, &pass_report, false, None),
         Err(LabGateError::BlockedWrite(_))
     ));
+
+    let mut vio_case = case();
+    vio_case["vio"] = json!(5.5);
+    let vio_screen = screen(root, &vio_case).unwrap();
+    assert_eq!(vio_screen["blocked"], true);
+    assert_eq!(vio_screen["dead_cards"][0]["card_id"], "DEAD-VIO-1");
+    assert!(matches!(
+        log_verdict(root, "vlab-vio-1", &vio_case, &pass_report, false, None),
+        Err(LabGateError::BlockedWrite(_))
+    ));
+
     let tagged_case = json!({"case": case(), "tags": ["edge-launch", "slow-ramp"]});
     let tag_screen = screen(root, &tagged_case).unwrap();
     assert_eq!(tag_screen["blocked"], true);

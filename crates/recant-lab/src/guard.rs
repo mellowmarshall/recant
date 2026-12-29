@@ -51,6 +51,9 @@ pub fn check(table: Table, old: &Value, new: &mut Value, update: Update<'_>) -> 
             if failed(text(new, "verdict"))
                 && new["params_hash"] == old["params_hash"]
                 && new["params_json"] == old["params_json"]
+                && new["metrics_json"] == old["metrics_json"]
+                && new["notes"] == old["notes"]
+                && new["artifact_paths_json"] == old["artifact_paths_json"]
             {
                 return Ok(());
             }

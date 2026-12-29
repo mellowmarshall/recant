@@ -326,6 +326,18 @@ fn screen_subcommand_handles_clear_dead_fail_and_fail_closed_stores() {
     fs::write(&case_path, cfg.to_string()).unwrap();
     let case_str = case_path.to_str().unwrap();
 
+    let missing_root = work.path().join("nonexistent-lab-root");
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            missing_root.to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+
     let empty_lab = TempDir::new("screen-empty");
     let out = run_vlab(
         &[
@@ -432,6 +444,20 @@ fn screen_subcommand_handles_clear_dead_fail_and_fail_closed_stores() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("recant-lab rebuild"));
 
+    let wal_only = TempDir::new("screen-wal-only");
+    fs::write(wal_only.path().join("lab.db-wal"), b"orphaned-wal").unwrap();
+    let out = run_vlab(
+        &[
+            "screen",
+            case_str,
+            "--lab-root",
+            wal_only.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("recant-lab rebuild"));
+
     let cards_only = TempDir::new("screen-cards-only");
     fs::create_dir(cards_only.path().join("cards")).unwrap();
     fs::write(cards_only.path().join("cards/DEAD-007.json"), b"{}").unwrap();
@@ -461,6 +487,44 @@ fn screen_subcommand_handles_clear_dead_fail_and_fail_closed_stores() {
         true,
     );
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+
+    let overflow_path = work.path().join("overflow.json");
+    let raw_path = work.path().join("overflow.raw");
+    fs::write(
+        &overflow_path,
+        settings("overflow")
+            .to_string()
+            .replace("\"vdd\":1.8", "\"vdd\":1.8,\"quad_limit_deg\":1e999"),
+    )
+    .unwrap();
+    fs::write(&raw_path, capture(1., 16, Fault::None, false)).unwrap();
+    assert_eq!(
+        run_vlab(
+            &[
+                "screen",
+                overflow_path.to_str().unwrap(),
+                "--lab-root",
+                empty_lab.path().to_str().unwrap()
+            ],
+            true
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_vlab(
+            &[
+                "analyze",
+                raw_path.to_str().unwrap(),
+                overflow_path.to_str().unwrap()
+            ],
+            true
+        )
+        .status
+        .code(),
+        Some(2)
+    );
 }
 
 #[test]
@@ -479,7 +543,6 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     let pass_str = pass_raw.to_str().unwrap();
     let lab_str = lab.path().to_str().unwrap();
 
-    // Plain analyze without lab flags stays 100% backward compatible.
     let plain = run_vlab(&["analyze", pass_str, case_str], true);
     assert_eq!(plain.status.code(), Some(0), "{plain:?}");
     let plain_json: Value = serde_json::from_slice(&plain.stdout).unwrap();
@@ -488,7 +551,6 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     assert!(plain_json.get("lab_screen").is_none());
     assert!(plain_json.get("lab_log").is_none());
 
-    // Log a failing trace in-process with PATH completely removed (zero Python).
     let logged = run_vlab(
         &[
             "analyze",
@@ -507,7 +569,6 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     assert_eq!(logged_json["lab_log"]["run_id"], "vlab-loop-fail");
     assert_eq!(logged_json["lab_log"]["verdict"], "FAIL");
 
-    // Subsequent screen and analyze --lab-root automatically block (exit 1) without PATH.
     let screened = run_vlab(&["screen", case_str, "--lab-root", lab_str], true);
     assert_eq!(screened.status.code(), Some(1), "{screened:?}");
     let screened_json: Value = serde_json::from_slice(&screened.stdout).unwrap();
@@ -525,7 +586,6 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     assert_eq!(blocked_json["lab_blocked"], true);
     assert_eq!(blocked_json["lab_screen"]["blocked"], true);
 
-    // --allow-blocked permits analysis and returns the measured verdict.
     let allowed = run_vlab(
         &[
             "analyze",
@@ -542,7 +602,6 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     assert_eq!(allowed_json["passed"], true);
     assert_eq!(allowed_json["lab_blocked"], true);
 
-    // Logging over prior FAIL without --reopen-reason fails closed (exit 2).
     let refused = run_vlab(
         &[
             "analyze",
@@ -560,7 +619,29 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     );
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
 
-    // Explicit meaningful --reopen-reason succeeds and records PASS.
+    let unicode_placeholder = run_vlab(
+        &[
+            "analyze",
+            pass_str,
+            case_str,
+            "--lab-root",
+            lab_str,
+            "--allow-blocked",
+            "--log-lab",
+            lab_str,
+            "--run-id",
+            "vlab-loop-pass",
+            "--reopen-reason",
+            "place\u{200b}holder",
+        ],
+        true,
+    );
+    assert_eq!(
+        unicode_placeholder.status.code(),
+        Some(2),
+        "{unicode_placeholder:?}"
+    );
+
     let reopened = run_vlab(
         &[
             "analyze",
@@ -582,6 +663,225 @@ fn analyze_lab_closed_loop_blocks_and_reopens_without_python_on_path() {
     let reopened_json: Value = serde_json::from_slice(&reopened.stdout).unwrap();
     assert_eq!(reopened_json["passed"], true);
     assert_eq!(reopened_json["lab_log"]["verdict"], "PASS");
+}
+
+#[test]
+fn ingested_engine4_failure_and_deck_only_dead_rule_block_screen_and_analyze() {
+    let work = TempDir::new("ingest-parity");
+    let src = work.path().join("src");
+    let runs_dir = src.join("sim-engine4-virtual-lab/runs");
+    let lab = work.path().join("lab");
+    fs::create_dir_all(&runs_dir).unwrap();
+
+    let mut cfg = settings("vio_case");
+    cfg["vio"] = json!(5.5);
+    cfg["options"] = json!("trtol=7 reltol=3e-5");
+    cfg["steps"] = json!(400);
+    let ingested_doc = json!({"case": cfg, "passed": false, "slips": 7});
+    let run_file = runs_dir.join("vio_case.json");
+    fs::write(&run_file, ingested_doc.to_string()).unwrap();
+
+    let summary = recant_lab::ingest(&lab, &src, false, false).unwrap();
+    assert_eq!(summary["engine4_runs"], 1);
+    let queried = recant_lab::query(&lab, &recant_lab::Filters::default()).unwrap();
+    let expected_hash = queried["runs"][0]["params_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let pass_raw = work.path().join("pass.raw");
+    fs::write(&pass_raw, capture(1., 16, Fault::None, false)).unwrap();
+    let file_str = run_file.to_str().unwrap();
+    let pass_str = pass_raw.to_str().unwrap();
+    let lab_str = lab.to_str().unwrap();
+
+    let screened = run_vlab(&["screen", file_str, "--lab-root", lab_str], true);
+    assert_eq!(screened.status.code(), Some(1), "{screened:?}");
+    let screened_json: Value = serde_json::from_slice(&screened.stdout).unwrap();
+    assert_eq!(screened_json["params_hash"], expected_hash);
+    assert_eq!(screened_json["blocked"], true);
+    assert_eq!(screened_json["failed_runs"][0]["run_id"], "e4-vio-case");
+
+    let analyzed = run_vlab(
+        &["analyze", pass_str, file_str, "--lab-root", lab_str],
+        true,
+    );
+    assert_eq!(analyzed.status.code(), Some(1), "{analyzed:?}");
+    let analyzed_json: Value = serde_json::from_slice(&analyzed.stdout).unwrap();
+    assert_eq!(analyzed_json["lab_blocked"], true);
+    assert_eq!(analyzed_json["lab_screen"]["params_hash"], expected_hash);
+
+    let dead_lab = TempDir::new("deck-only-dead");
+    recant_lab::log_card(
+        dead_lab.path(),
+        json!({
+            "card_id": "DEAD-DECK-VIO",
+            "kind": "DEAD",
+            "domain": "virtual-lab",
+            "title": "Deck vio stress limit",
+            "summary": "Deck vio >= 5 V fails oxide limit",
+            "root_cause": "Standard IO oxide stress",
+            "reopen_condition": "Verified thick-oxide IO cell across corners",
+            "measured": {
+                "match_rules": [{
+                    "name": "vio_high",
+                    "all": [{"field": "vio", "gte": 5}]
+                }]
+            }
+        }),
+        None,
+    )
+    .unwrap();
+    let dead_str = dead_lab.path().to_str().unwrap();
+
+    let dead_screen = run_vlab(&["screen", file_str, "--lab-root", dead_str], true);
+    assert_eq!(dead_screen.status.code(), Some(1), "{dead_screen:?}");
+    let dead_json: Value = serde_json::from_slice(&dead_screen.stdout).unwrap();
+    assert_eq!(dead_json["dead_cards"][0]["card_id"], "DEAD-DECK-VIO");
+
+    let dead_analyze = run_vlab(
+        &["analyze", pass_str, file_str, "--lab-root", dead_str],
+        true,
+    );
+    assert_eq!(dead_analyze.status.code(), Some(1), "{dead_analyze:?}");
+
+    let dead_log = run_vlab(
+        &[
+            "analyze",
+            pass_str,
+            file_str,
+            "--log-lab",
+            dead_str,
+            "--run-id",
+            "vio-attempt",
+        ],
+        true,
+    );
+    assert_eq!(dead_log.status.code(), Some(2), "{dead_log:?}");
+}
+
+fn spawn_vlab(args: &[&str], strip_path: bool) -> std::process::Child {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_recant-vlab"));
+    cmd.args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if strip_path {
+        cmd.env_remove("PATH");
+    }
+    cmd.spawn().unwrap()
+}
+
+#[test]
+fn concurrent_analyze_log_lab_preserves_verdicts_and_serializes_failures() {
+    let work = TempDir::new("concurrent");
+    let pass_lab = work.path().join("pass-lab");
+    let pass_raw = work.path().join("pass.raw");
+    let fail_raw = work.path().join("fail.raw");
+    fs::write(&pass_raw, capture(1., 16, Fault::None, false)).unwrap();
+    fs::write(&fail_raw, capture(2., 16, Fault::None, false)).unwrap();
+
+    for round in 0..4 {
+        let mut children = Vec::new();
+        for worker in 0..4 {
+            let mut cfg = settings(&format!("par_pass_{worker}_{round}"));
+            cfg["options"] = json!(format!("worker={worker} round={round}"));
+            let p = work.path().join(format!("pass_{worker}_{round}.json"));
+            fs::write(&p, cfg.to_string()).unwrap();
+            let run_id = format!("par-pass-{worker}-{round}");
+            children.push((
+                run_id.clone(),
+                spawn_vlab(
+                    &[
+                        "analyze",
+                        pass_raw.to_str().unwrap(),
+                        p.to_str().unwrap(),
+                        "--log-lab",
+                        pass_lab.to_str().unwrap(),
+                        "--run-id",
+                        &run_id,
+                    ],
+                    true,
+                ),
+            ));
+        }
+        for (run_id, child) in children {
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{run_id}: {out:?}");
+        }
+    }
+    assert_eq!(recant_lab::stats(&pass_lab).unwrap()["runs"], 16);
+
+    let fail_lab = work.path().join("fail-lab");
+    let shared_case = work.path().join("shared_fail.json");
+    fs::write(&shared_case, settings("shared_fail").to_string()).unwrap();
+    let fail_children: Vec<_> = (0..2)
+        .map(|i| {
+            let run_id = format!("par-fail-{i}");
+            spawn_vlab(
+                &[
+                    "analyze",
+                    fail_raw.to_str().unwrap(),
+                    shared_case.to_str().unwrap(),
+                    "--log-lab",
+                    fail_lab.to_str().unwrap(),
+                    "--run-id",
+                    &run_id,
+                ],
+                true,
+            )
+        })
+        .collect();
+    let mut codes: Vec<_> = fail_children
+        .into_iter()
+        .map(|c| c.wait_with_output().unwrap().status.code())
+        .collect();
+    codes.sort();
+    assert_eq!(codes, vec![Some(1), Some(2)]);
+    assert_eq!(recant_lab::stats(&fail_lab).unwrap()["runs"], 1);
+
+    let preserve_lab = TempDir::new("preserve-evidence");
+    let seeded_params = recant_lab::virtual_lab_params(&settings("shared_fail"), None).unwrap();
+    recant_lab::log_run(
+        preserve_lab.path(),
+        json!({
+            "run_id": "e4-keep",
+            "domain": "virtual-lab",
+            "pdk": "gf180",
+            "corner": "TT",
+            "params": seeded_params,
+            "metrics": {"slips": 9, "word_errors": 4},
+            "verdict": "FAIL",
+            "artifact_paths": ["orig/fail.raw"],
+            "notes": "Original failure evidence"
+        }),
+        &[],
+        None,
+    )
+    .unwrap();
+    for trace in [&fail_raw, &pass_raw] {
+        let out = run_vlab(
+            &[
+                "analyze",
+                trace.to_str().unwrap(),
+                shared_case.to_str().unwrap(),
+                "--log-lab",
+                preserve_lab.path().to_str().unwrap(),
+                "--run-id",
+                "e4-keep",
+            ],
+            true,
+        );
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    }
+    let kept = recant_lab::query(preserve_lab.path(), &recant_lab::Filters::default()).unwrap();
+    assert_eq!(kept["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(kept["runs"][0]["verdict"], "FAIL");
+    assert_eq!(
+        kept["runs"][0]["metrics"],
+        json!({"slips": 9, "word_errors": 4})
+    );
+    assert_eq!(kept["runs"][0]["notes"], "Original failure evidence");
+    assert_eq!(kept["runs"][0]["artifact_paths"], json!(["orig/fail.raw"]));
 }
 
 #[test]

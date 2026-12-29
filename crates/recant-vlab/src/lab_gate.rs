@@ -1,26 +1,27 @@
 use crate::case::Case;
-use recant_lab::{RetryScreen, check_retry, compute_params_hash, log_run, normalize_params};
+use recant_lab::{
+    check_retry, compute_params_hash, log_run_strict, validate_reopen_reason, virtual_lab_params,
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt, fs, fs::File, io::ErrorKind, path::Path};
 
-/// Stderr notice emitted when `lab.db` is absent and mirrors are empty or absent.
+#[doc = "Stderr notice emitted when lab.db is absent in an existing empty store directory."]
 pub const MISSING_LAB_NOTICE: &str =
     "No workspace lab.db found. Virtual lab will skip lab retry screening.";
 
 const MIRRORS: [&str; 3] = ["lab_runs.jsonl", "lab_cards.jsonl", "lab_edges.jsonl"];
-const PLACEHOLDERS: &str =
-    "placeholder unknown fixme never false true empty none null tbd todo na n/a nil";
+const SIDECARS: [&str; 3] = ["lab.db-wal", "lab.db-shm", "lab.db-journal"];
 
-/// Fail-closed error from virtual-lab research memory screening or verdict logging.
 #[derive(Debug)]
+#[doc = "Fail-closed error from virtual-lab research memory screening or verdict logging."]
 pub enum LabGateError {
-    /// Missing `lab.db` with populated, invalid, or unreadable mirrors.
+    #[doc = "Missing lab.db with populated, invalid, unreadable mirrors, cards, or orphaned sidecars."]
     MissingDbWithMirrors(String),
-    /// Corrupt `lab.db` or missing, unreadable, or out-of-sync mirror.
+    #[doc = "Nonexistent or invalid lab root, corrupt lab.db, or unreadable mirror."]
     CorruptOrUnreadableStore(String),
-    /// Malformed virtual-lab case, tags, run ID, or verdict report.
+    #[doc = "Malformed virtual-lab case, tags, run ID, or verdict report."]
     InvalidInput(String),
-    /// Write blocked by an active `DEAD` card or prior `FAIL` run without a reopen reason.
+    #[doc = "Write blocked by an active DEAD card, prior FAIL run, or existing failed run_id without a valid reopen reason."]
     BlockedWrite(String),
 }
 
@@ -37,19 +38,19 @@ impl fmt::Display for LabGateError {
 
 impl std::error::Error for LabGateError {}
 
-/// Deterministic screening inputs extracted from a virtual-lab case document.
+#[doc = "Deterministic screening inputs extracted from a virtual-lab case document."]
 pub struct ScreenInputs {
-    /// Research memory domain, defaulting to `virtual-lab`.
+    #[doc = "Research memory domain, defaulting to virtual-lab."]
     pub domain: String,
-    /// Process design kit identifier, defaulting to `gf180`.
+    #[doc = "Process design kit identifier, defaulting to gf180."]
     pub pdk: String,
-    /// Process corner label.
+    #[doc = "Process corner label."]
     pub corner: String,
-    /// Case tag label.
+    #[doc = "Case tag label."]
     pub tag: String,
-    /// Canonical normalized operating parameter map.
+    #[doc = "Canonical normalized Engine 4 parameter map matching recant-lab ingest."]
     pub params: Value,
-    /// Explicit screening tags.
+    #[doc = "Explicit screening tags."]
     pub tags: Vec<String>,
 }
 
@@ -92,37 +93,25 @@ fn parse_tags(doc: &Value) -> GateResult<Vec<String>> {
         .collect())
 }
 
-/// Extract deterministic domain, PDK, corner, canonical params, and tags from a case JSON.
+#[doc = "Extract deterministic domain, PDK, corner, canonical Engine 4 params, and tags from a case JSON."]
 pub fn extract_inputs(case_json: &Value) -> GateResult<ScreenInputs> {
     if !case_json.is_object() {
         return Err(InvalidInput("expected case object".into()));
     }
-    let domain = opt_str(case_json, "domain", "virtual-lab")?;
-    let pdk = opt_str(case_json, "pdk", "gf180")?;
-    let tags = parse_tags(case_json)?;
-    let mut settings = case_json.get("case").unwrap_or(case_json).clone();
-    if case_json.get("case").is_none()
-        && let Some(m) = settings.as_object_mut()
-    {
-        m.retain(|k, _| !matches!(k.as_str(), "domain" | "pdk" | "tags"));
-    }
-    let case = Case::parse(settings).map_err(|e| InvalidInput(format!("invalid case: {e}")))?;
-    let temp_c = case
-        .resolved_temp_c()
-        .map_err(|e| InvalidInput(e.to_string()))?;
-    let mut raw = serde_json::to_value(&case).map_err(|e| InvalidInput(e.to_string()))?;
-    let map = raw.as_object_mut().unwrap();
-    map.retain(|k, _| !matches!(k.as_str(), "tag" | "coil_json" | "temp"));
-    map.insert("pdk".into(), json!(pdk));
-    map.insert("f_hz".into(), json!(case.freq_hz));
-    if let Some(t) = temp_c {
-        map.insert("temp_c".into(), json!(t));
-    }
-    if let Some(id) = &case.coil_id {
-        map.insert("coil_id".into(), json!(id));
-        map.insert("resonator".into(), json!(id));
-    }
-    let params = normalize_params(&raw).map_err(|e| InvalidInput(format!("{e:#}")))?;
+    let wrapped = case_json.get("case").is_some();
+    let settings = case_json.get("case").unwrap_or(case_json);
+    let case =
+        Case::parse(settings.clone()).map_err(|e| InvalidInput(format!("invalid case: {e}")))?;
+    let (domain, pdk, tags) = if wrapped {
+        (
+            opt_str(case_json, "domain", "virtual-lab")?,
+            opt_str(case_json, "pdk", "gf180")?,
+            parse_tags(case_json)?,
+        )
+    } else {
+        ("virtual-lab".into(), "gf180".into(), vec![])
+    };
+    let params = virtual_lab_params(case_json, None).map_err(|e| InvalidInput(format!("{e:#}")))?;
     Ok(ScreenInputs {
         domain,
         pdk,
@@ -142,6 +131,13 @@ fn check_missing_mirrors(root: &Path) -> GateResult<()> {
             _ => return Err(missing(&format!("{name} is populated or unreadable"))),
         }
     }
+    for name in SIDECARS {
+        let p = root.join(name);
+        match p.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => return Err(missing(&format!("orphaned {name} is present"))),
+        }
+    }
     let cards = root.join("cards");
     match cards.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -158,10 +154,11 @@ fn check_missing_mirrors(root: &Path) -> GateResult<()> {
     }
 }
 
-fn screen_inputs(root: &Path, inputs: &ScreenInputs, notice: bool) -> GateResult<Value> {
+#[doc = "Screen a virtual-lab case JSON in-process against an existing recant-lab root directory."]
+pub fn screen(root: &Path, case_json: &Value) -> GateResult<Value> {
+    let inputs = extract_inputs(case_json)?;
     let fail = |e: String| CorruptOrUnreadableStore(format!("lab screening failed: {e}"));
     match root.symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(fail(format!("{}: {e}", root.display()))),
         Ok(m) if m.is_dir() || (m.is_symlink() && fs::metadata(root).is_ok_and(|t| t.is_dir())) => {
         }
@@ -171,41 +168,18 @@ fn screen_inputs(root: &Path, inputs: &ScreenInputs, notice: bool) -> GateResult
     match db.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             check_missing_mirrors(root)?;
-            if notice {
-                eprintln!("{MISSING_LAB_NOTICE}");
-            }
+            eprintln!("{MISSING_LAB_NOTICE}");
             let h =
                 compute_params_hash(&inputs.params).map_err(|e| InvalidInput(format!("{e:#}")))?;
             Ok(json!({"blocked":false,"params_hash":h,"dead_cards":[],"failed_runs":[]}))
         }
         Err(e) => Err(fail(format!("{}: {e}", db.display()))),
-        Ok(_) => {
-            for (i, name) in MIRRORS.iter().enumerate() {
-                let p = root.join(name);
-                let ok = match p.symlink_metadata() {
-                    Err(e) if i == 2 && e.kind() == ErrorKind::NotFound => true,
-                    Ok(m) => m.is_file() && File::open(&p).is_ok(),
-                    Err(_) => false,
-                };
-                if !ok {
-                    return Err(fail(format!(
-                        "{name} missing or unreadable, run recant-lab rebuild"
-                    )));
-                }
-            }
-            RetryScreen::open(&db).map_err(|e| fail(format!("{e:#}")))?;
-            check_retry(root, &inputs.domain, &inputs.params, &inputs.tags)
-                .map_err(|e| fail(format!("{e:#}")))
-        }
+        Ok(_) => check_retry(root, &inputs.domain, &inputs.params, &inputs.tags)
+            .map_err(|e| fail(format!("{e:#}"))),
     }
 }
 
-/// Screen a virtual-lab case JSON in-process against a `recant-lab` root directory.
-pub fn screen(root: &Path, case_json: &Value) -> GateResult<Value> {
-    screen_inputs(root, &extract_inputs(case_json)?, true)
-}
-
-/// Derive a deterministic `run_id` from a case JSON and measured report.
+#[doc = "Derive a deterministic run_id from a case JSON and measured report."]
 pub fn default_run_id(case_json: &Value, report_json: &Value) -> GateResult<String> {
     let inputs = extract_inputs(case_json)?;
     let lower = inputs.tag.to_lowercase();
@@ -224,23 +198,6 @@ pub fn default_run_id(case_json: &Value, report_json: &Value) -> GateResult<Stri
             .to_owned(),
     };
     Ok(format!("vlab-{prefix}-{hash}"))
-}
-
-fn meaningful_reason(value: &str) -> GateResult<String> {
-    let cleaned: String = value.chars().filter(|c| !c.is_control()).collect();
-    let compact: String = cleaned
-        .to_lowercase()
-        .chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_' | '.'))
-        .collect();
-    if cleaned.chars().filter(|c| c.is_alphanumeric()).count() < 8
-        || PLACEHOLDERS.split_whitespace().any(|p| p == compact)
-    {
-        return Err(BlockedWrite(
-            "reopen reason requires >= 8 alphanumeric non-placeholder chars".into(),
-        ));
-    }
-    Ok(cleaned.trim().into())
 }
 
 fn extract_metrics(report: &Value, passed: bool) -> Value {
@@ -265,7 +222,7 @@ fn extract_metrics(report: &Value, passed: bool) -> Value {
     m
 }
 
-/// Persist a measured virtual-lab verdict into a `recant-lab` store in-process.
+#[doc = "Persist a measured virtual-lab verdict atomically under one recant-lab store lock."]
 pub fn log_verdict(
     root: &Path,
     run_id: &str,
@@ -282,46 +239,36 @@ pub fn log_verdict(
         .as_bool()
         .ok_or_else(|| InvalidInput("missing passed".into()))?;
     let reason = match (force, reopen_reason) {
-        (true, Some(r)) => Some(meaningful_reason(r)?),
+        (true, Some(r)) => {
+            Some(validate_reopen_reason(r).map_err(|e| BlockedWrite(format!("{e:#}")))?)
+        }
         (true, None) => return Err(BlockedWrite("force requires reopen_reason".into())),
         (false, Some(_)) => return Err(InvalidInput("reopen_reason requires force=true".into())),
         (false, None) => None,
     };
     let inputs = extract_inputs(case_json)?;
-    let prior = screen_inputs(root, &inputs, false)?;
-    let pick = |f: &str, k: &str| -> Vec<&str> {
-        prior[f]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v[k].as_str())
-            .collect()
-    };
-    let (cards, runs) = (pick("dead_cards", "card_id"), pick("failed_runs", "run_id"));
-    let other: Vec<_> = runs.iter().copied().filter(|&id| id != run_id).collect();
-    let has_block = !cards.is_empty() || !other.is_empty();
-    if has_block && !force {
-        return Err(BlockedWrite(format!(
-            "refusing to log {run_id}: blocked by DEAD {cards:?} and FAIL {other:?}; pass --reopen-reason"
-        )));
-    }
     let verdict = if passed { "PASS" } else { "FAIL" };
-    let mut notes = format!("recant-vlab {} ({verdict})", inputs.tag);
-    if let Some(r) = &reason
-        && has_block
-        && !(runs.contains(&run_id) && passed)
-    {
-        notes.push_str(&format!(" [reopened: {r}]"));
-    }
+    let notes = format!("recant-vlab {} ({verdict})", inputs.tag);
     let raw = json!({
-        "run_id": run_id, "engine": "engine4-virtual-lab", "domain": inputs.domain,
-        "pdk": inputs.pdk, "corner": inputs.corner, "params": inputs.params,
-        "metrics": extract_metrics(report_json, passed), "verdict": verdict, "notes": notes,
+        "run_id": run_id,
+        "engine": "engine4-virtual-lab",
+        "domain": inputs.domain,
+        "pdk": inputs.pdk,
+        "corner": inputs.corner,
+        "params": inputs.params,
+        "metrics": extract_metrics(report_json, passed),
+        "verdict": verdict,
+        "notes": notes,
     });
-    log_run(root, raw, &inputs.tags, reason.as_deref()).map_err(|e| {
+    log_run_strict(root, raw, &inputs.tags, reason.as_deref()).map_err(|e| {
         let msg = format!("{e:#}");
-        if msg.contains("refusing to weaken") || msg.contains("reopen condition") {
+        if msg.contains("refusing to log")
+            || msg.contains("refusing to weaken")
+            || msg.contains("reopen condition")
+        {
             BlockedWrite(msg)
+        } else if msg.contains("lab.db missing with") {
+            MissingDbWithMirrors(msg)
         } else {
             CorruptOrUnreadableStore(format!("lab logging failed: {msg}"))
         }

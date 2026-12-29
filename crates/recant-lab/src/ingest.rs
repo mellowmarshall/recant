@@ -79,6 +79,16 @@ pub fn compact(data: &Value) -> Value {
     out
 }
 
+#[doc = "Extract and normalize Engine 4 virtual-lab parameters identically to program ingest."]
+pub fn virtual_lab_params(case_doc: &Value, variant: Option<&str>) -> Result<Value> {
+    let mut case = case_doc.get("case").unwrap_or(case_doc).clone();
+    ensure!(case.is_object(), "virtual-lab case must be an object");
+    if let Some(first) = variant.filter(|s| s.starts_with("invalid_")) {
+        case["netlist_variant"] = first.into();
+    }
+    crate::normalize_params(&case)
+}
+
 impl Source<'_> {
     pub fn load(&mut self, path: &Path, limited: bool) -> Result<Option<Value>> {
         if !path.try_exists()? || (limited && path.metadata()?.len() > 2_000_000) {
@@ -99,16 +109,12 @@ impl Source<'_> {
             let Some(data) = self.load(&path, true)? else {
                 continue;
             };
-            let mut case = data["case"].clone();
-            if !case.is_object() {
+            if !data["case"].is_object() {
                 continue;
             }
             let rel = path.strip_prefix(&dir)?.with_extension("");
             let name = rel.to_string_lossy();
-            let first = name.split('/').next().unwrap();
-            if first.starts_with("invalid_") {
-                case["netlist_variant"] = first.into();
-            }
+            let params = virtual_lab_params(&data, name.split('/').next())?;
             let mut metrics = select(
                 &data,
                 &[
@@ -138,7 +144,7 @@ impl Source<'_> {
             }
             self.runs.push(json!({
                 "run_id":format!("e4-{}",slug(&name)),"host":self.host,"engine":"engine4-virtual-lab",
-                "domain":"virtual-lab","pdk":"gf180","corner":case["corner"],"params":case,
+                "domain":"virtual-lab","pdk":"gf180","corner":data["case"]["corner"],"params":params,
                 "metrics":metrics,"verdict":if data["passed"]==true {"PASS"} else {"FAIL"},
                 "artifact_paths":[path],"notes":notes
             }));

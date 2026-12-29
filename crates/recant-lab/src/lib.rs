@@ -24,11 +24,12 @@ use std::path::Path;
 use store::Store;
 
 pub use cli::run;
-pub use ingest::ingest;
+pub use ingest::{ingest, virtual_lab_params};
 pub use normalize::{compute_params_hash, normalize_params};
 pub use query::Filters;
 pub use rebuild::rebuild;
 pub use retry::{RetryScreen, check_retry};
+pub use schema::meaningful as validate_reopen_reason;
 
 fn host() -> Result<String> {
     Ok(hostname::get()?.to_string_lossy().into_owned())
@@ -56,6 +57,51 @@ pub fn log_run(
         text(&raw, "run_id"),
     )?;
     let mut result = store.log(Table::Runs, raw, Update::manual(reopen_reason))?;
+    result["warnings"] = warnings;
+    Ok(result)
+}
+
+#[doc = "Enforce retry blocks and failed-run preservation atomically under one store lock before persisting a run."]
+pub fn log_run_strict(
+    root: &Path,
+    mut raw: Value,
+    tags: &[String],
+    reopen_reason: Option<&str>,
+) -> Result<Value> {
+    let reason = reopen_reason.map(schema::meaningful).transpose()?;
+    let mut store = Store::open_strict(root, true)?;
+    let run_id = text(&raw, "run_id").to_owned();
+    let params = field(&raw, "params", json!({}))?;
+    let warnings = retry::check(&store.conn, text(&raw, "domain"), Some(&params), tags, "")?;
+    let existing_failed = Table::Runs
+        .existing(&store.conn, &raw)?
+        .is_some_and(|row| schema::failed(text(&row, "verdict")));
+    if (warnings["blocked"] == true || existing_failed) && reason.is_none() {
+        let cards: Vec<_> = warnings["dead_cards"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["card_id"].as_str())
+            .collect();
+        let runs: Vec<_> = warnings["failed_runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r["run_id"].as_str())
+            .collect();
+        anyhow::bail!(
+            "refusing to log {run_id}: blocked by DEAD cards {cards:?}, failed runs {runs:?}, or existing failed run_id without --reopen-reason"
+        );
+    }
+    if let Some(ref cleaned) = reason
+        && warnings["blocked"] == true
+        && !existing_failed
+    {
+        raw["notes"] = format!("{} [reopened: {cleaned}]", text(&raw, "notes"))
+            .trim()
+            .into();
+    }
+    let mut result = store.log(Table::Runs, raw, Update::manual(reason.as_deref()))?;
     result["warnings"] = warnings;
     Ok(result)
 }

@@ -98,6 +98,7 @@ pub(crate) fn judge(out: &mut Value, c: &Case, logic: &Logic) {
             .flatten()
             .filter_map(|(name, value)| (value != true).then_some(name.clone()))
             .collect();
+        failed.sort();
         let n = s["cycles"].as_u64().unwrap_or(0);
         if n == 0 || n > logic.words as u64 || logic.word_errors != 0 {
             failed.push("words".into());

@@ -79,10 +79,12 @@ pub(super) fn quantize(island: &mut Island, name: &str, l: &LinearLayer) -> Resu
     Ok(())
 }
 
-/// The controller supplies the first folded coefficient of each bank when it
-/// is neither zero, unit (`±1`), nor a power of two (`±2^k`). Zero, unit, and
-/// power-of-two taps use specialized local add/subtract or shift updates, and
-/// all other coefficients are immediates local to their projections.
+/// The controller supplies the first folded coefficient of each bank
+/// unconditionally (`qkv_schedule` / `ffn_schedule`), while multiplication by
+/// `parameter` is gated on non-zero, non-unit (`±1`), non-power-of-two
+/// (`±2^k`) weights. Zero, unit, and power-of-two taps use specialized local
+/// add/subtract or shift updates, and all other coefficients are immediates
+/// local to their projections.
 fn matrix(body: &mut String, l: &LinearLayer, src: &[String], dst: &[String], bank: bool) {
     let (weights, bias) = folded_layer(l);
     for (token, row) in src.chunks_exact(l.k).enumerate() {

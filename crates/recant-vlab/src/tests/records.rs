@@ -305,3 +305,44 @@ fn unbounded_devices_are_not_inputs() {
     assert!(analyze(&idle(), &settings).is_err());
     assert!(cli::run(&["check-interface-b".into(), "/dev/zero".into()]).is_err());
 }
+
+#[test]
+fn settings_sha256_is_key_order_and_float_spelling_invariant() {
+    let base = case();
+    let entries: Vec<_> = base
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut reversed = serde_json::Map::new();
+    for (k, v) in entries.into_iter().rev() {
+        reversed.insert(k, v);
+    }
+    let a = analyze(&idle(), &base).unwrap();
+    let b = analyze(&idle(), &Value::Object(reversed)).unwrap();
+    assert_eq!(a["settings_sha256"], b["settings_sha256"]);
+
+    let alt_text = base
+        .to_string()
+        .replace("1000000.0", "1e6")
+        .replace("0.0002", "200e-6")
+        .replace("1.8", "1.80");
+    let alt: Value = serde_json::from_str(&alt_text).unwrap();
+    let c = analyze(&idle(), &alt).unwrap();
+    assert_eq!(a["settings_sha256"], c["settings_sha256"]);
+}
+
+#[test]
+fn nonfinite_case_numbers_fail_closed() {
+    let base = case().to_string();
+    for bad_text in [
+        base.replace("\"vdd\":1.8", "\"vdd\":1.8,\"quad_limit_deg\":1e999"),
+        base.replace("\"vdd\":1.8", "\"vdd\":1e999"),
+        base.replace("\"vdd\":1.8", "\"vdd\":1.8,\"vio\":1e999"),
+        base.replace("[0.0,0.0,0.0,0.0]", "[0.0,1e999,0.0,0.0]"),
+    ] {
+        let doc: Value = serde_json::from_str(&bad_text).unwrap();
+        assert!(analyze(&idle(), &doc).is_err(), "{bad_text}");
+    }
+}

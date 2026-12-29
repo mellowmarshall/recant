@@ -146,6 +146,7 @@ pub fn unpack(row: &Value) -> Result<Value> {
     Ok(result)
 }
 
+#[doc = "Validate a non-placeholder reopen condition or reason (>= 8 alphanumeric characters after stripping Unicode control and format characters)."]
 pub fn meaningful(value: &str) -> Result<String> {
     let cleaned: String = value
         .chars()

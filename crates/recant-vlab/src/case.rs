@@ -109,8 +109,39 @@ fn default_quad() -> f64 {
     15.
 }
 
+fn reject_nonfinite(value: &Value) -> Result<()> {
+    match value {
+        Value::Number(n) => {
+            let raw = n.as_str();
+            let finite = if !raw.contains(['.', 'e', 'E']) {
+                raw.parse::<u64>().is_ok()
+                    || raw.parse::<i64>().is_ok()
+                    || raw.parse::<f64>().is_ok_and(f64::is_finite)
+            } else {
+                raw.parse::<f64>().is_ok_and(f64::is_finite)
+            };
+            if !finite {
+                return Err("non-finite case number".into());
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                reject_nonfinite(item)?;
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values() {
+                reject_nonfinite(item)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl Case {
     pub fn parse(mut settings: Value) -> Result<Self> {
+        reject_nonfinite(&settings)?;
         let fields = settings.as_object_mut().ok_or("expected case object")?;
         fields.retain(|key, _| DeckOnlyField::deserialize(Value::String(key.clone())).is_err());
         let case: Self = serde_json::from_value(settings)?;
@@ -122,7 +153,40 @@ impl Case {
         self.endurance_required || self.stimulus == Stimulus::AllZero
     }
     fn validate(&self) -> Result<()> {
-        if self.vdd <= 0.
+        let scalars = [
+            self.vdd,
+            self.freq_hz,
+            self.cycles,
+            self.enable_s,
+            self.ramp_s,
+            self.reverse_s,
+            self.quad_limit_deg,
+            self.coil_h,
+            self.coil_loss,
+            self.coupling,
+            self.interwinding_pf,
+            self.supply_ohm,
+            self.supply_h,
+            self.bulk_esr_ohm,
+            self.bulk_f,
+            self.vio_ohm,
+            self.star_ohm,
+            self.star_drive_ohm,
+            self.star_release_s,
+            self.trace_mm,
+            self.drive_ohm,
+            self.shunt_ohm,
+            self.wire_mm,
+            self.wire_pitch_mm,
+            self.wire_ohm,
+            self.decap_core_pf,
+            self.decap_pilot_pf,
+        ];
+        if !scalars.into_iter().all(f64::is_finite)
+            || !self.board_trim_pf.into_iter().all(f64::is_finite)
+            || self.temp.is_some_and(|t| !t.is_finite())
+            || self.star_settled_v.is_some_and(|v| !v.is_finite())
+            || self.vdd <= 0.
             || self.freq_hz <= 0.
             || self.cycles <= 0.
             || self.enable_s < 0.

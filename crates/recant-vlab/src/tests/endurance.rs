@@ -410,3 +410,20 @@ fn steady_energy_catches_unclosed_tank_drain_within_envelope_limits() {
     assert!((out["stability"]["tank_drain_pct"].as_f64().unwrap() - 0.5).abs() < 1e-8);
     assert!((out["stability"]["residual_pct"].as_f64().unwrap() - 0.5).abs() < 1e-8);
 }
+
+#[test]
+fn stability_failures_are_deterministically_sorted() {
+    let out = run(
+        case(),
+        Fault {
+            drain: 0.05,
+            crest: -0.04,
+            phase: 20.,
+            ..Fault::default()
+        },
+    );
+    assert_eq!(
+        out["stability_failures"],
+        json!(["crest_droop", "quadrature", "tank_drain"])
+    );
+}

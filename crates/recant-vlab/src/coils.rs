@@ -136,7 +136,7 @@ fn winding(e: &Value, temp_c: f64) -> Result<Coil> {
         None => 27.,
         Some(t) => t
             .as_f64()
-            .filter(|t| *t > -273.15)
+            .filter(|t| t.is_finite() && *t > -273.15)
             .ok_or("invalid reference temperature")?,
     };
     let rac = r + dc * 0.00393 * (temp_c - reference);

@@ -2,6 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod endurance;
+mod lab_gate;
 mod ledger;
 mod records;
 mod reversal;

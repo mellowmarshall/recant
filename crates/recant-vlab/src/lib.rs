@@ -10,6 +10,8 @@ mod deflate;
 mod endurance;
 #[doc = "Energy closure checks."]
 pub mod energy;
+#[doc = "In-process research memory retry screening and verdict persistence."]
+pub mod lab_gate;
 mod metrology;
 mod package;
 #[doc = "Waveform readers."]
@@ -181,6 +183,63 @@ pub fn trim(result: &Value) -> Result<[f64; 4]> {
     Ok(caps.map(|x| ((max - x) * 1000.).round_ties_even() / 1000.))
 }
 
+fn write_canonical_json(value: &Value, out: &mut Vec<u8>) -> Result<()> {
+    match value {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        Value::String(s) => serde_json::to_writer(&mut *out, s)?,
+        Value::Number(n) => {
+            let raw = n.as_str();
+            if raw == "-0" {
+                serde_json::to_writer(&mut *out, &-0.0_f64)?;
+            } else if !raw.contains(['.', 'e', 'E']) {
+                if let Ok(u) = raw.parse::<u64>() {
+                    serde_json::to_writer(&mut *out, &u)?;
+                } else if let Ok(i) = raw.parse::<i64>() {
+                    serde_json::to_writer(&mut *out, &i)?;
+                } else {
+                    let f: f64 = raw.parse()?;
+                    if !f.is_finite() {
+                        return Err("non-finite JSON number".into());
+                    }
+                    serde_json::to_writer(&mut *out, &f)?;
+                }
+            } else {
+                let f: f64 = raw.parse()?;
+                if !f.is_finite() {
+                    return Err("non-finite JSON number".into());
+                }
+                serde_json::to_writer(&mut *out, &f)?;
+            }
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(b',');
+                }
+                write_canonical_json(item, out)?;
+            }
+            out.push(b']');
+        }
+        Value::Object(map) => {
+            let sorted: std::collections::BTreeMap<&str, &Value> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            out.push(b'{');
+            for (idx, (k, v)) in sorted.into_iter().enumerate() {
+                if idx > 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, k)?;
+                out.push(b':');
+                write_canonical_json(v, out)?;
+            }
+            out.push(b'}');
+        }
+    }
+    Ok(())
+}
+
 #[doc = "Recompute verdicts from a trace and its case JSON. Cached verdicts are never reused."]
 pub fn analyze(t: &Trace, config: &Value) -> Result<Value> {
     let settings = config.get("case").unwrap_or(config);
@@ -197,7 +256,9 @@ pub fn analyze(t: &Trace, config: &Value) -> Result<Value> {
     }
     let mut hash = Sha256::new();
     let coil = c.winding(&mut hash)?;
-    hash.update(serde_json::to_vec(settings)?);
+    let mut canonical = Vec::new();
+    write_canonical_json(settings, &mut canonical)?;
+    hash.update(&canonical);
     hash.update(serde_json::to_vec(&coil)?);
     hash.update(t.key.as_deref().unwrap_or_default());
     let mut out =

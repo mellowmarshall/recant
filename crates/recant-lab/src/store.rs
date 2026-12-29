@@ -130,6 +130,9 @@ fn reconcile(root: &Path, conn: &mut Connection) -> Result<()> {
         );
         let meta = fs::metadata(&path)
             .with_context(|| format!("required mirror {} missing, run rebuild", path.display()))?;
+        File::open(&path).with_context(|| {
+            format!("required mirror {} unreadable, run rebuild", path.display())
+        })?;
         let offset = table.offset(&tx)?;
         let start = offset.unwrap_or(0);
         ensure!(
@@ -200,8 +203,56 @@ impl Change {
     }
 }
 
+fn check_clean_cold_root(root: &Path) -> Result<()> {
+    for table in TABLES {
+        let path = table.mirror(root);
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Ok(meta) if meta.is_file() && meta.len() == 0 && File::open(&path).is_ok() => {}
+            _ => anyhow::bail!(
+                "lab.db missing with populated or unreadable {}, run recant-lab rebuild",
+                path.display()
+            ),
+        }
+    }
+    for sidecar in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
+        let path = root.join(sidecar);
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => anyhow::bail!("lab.db missing with orphaned {sidecar}, run recant-lab rebuild"),
+        }
+    }
+    let cards = root.join("cards");
+    match cards.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(meta) if meta.is_dir() => {
+            for entry in fs::read_dir(&cards)
+                .context("lab.db missing with unreadable cards/, run recant-lab rebuild")?
+            {
+                if entry?.path().extension().is_some_and(|e| e == "json") {
+                    anyhow::bail!(
+                        "lab.db missing with populated cards/*.json, run recant-lab rebuild"
+                    );
+                }
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!(
+            "lab.db missing with invalid or unreadable cards/, run recant-lab rebuild"
+        ),
+    }
+}
+
 impl<'a> Store<'a> {
     pub fn open(root: &'a Path, create: bool) -> Result<Self> {
+        Self::open_inner(root, create, false)
+    }
+
+    pub fn open_strict(root: &'a Path, create: bool) -> Result<Self> {
+        Self::open_inner(root, create, true)
+    }
+
+    fn open_inner(root: &'a Path, create: bool, strict: bool) -> Result<Self> {
         let db = root.join("lab.db");
         ensure!(
             create || db.try_exists()?,
@@ -209,6 +260,9 @@ impl<'a> Store<'a> {
         );
         let lock = lock(root, create)?;
         if create && !db.try_exists()? {
+            if strict {
+                check_clean_cold_root(root)?;
+            }
             init(root)?;
         }
         let mut conn = connect(&db)?;

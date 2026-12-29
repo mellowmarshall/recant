@@ -138,7 +138,7 @@ impl Source<'_> {
             }
             self.runs.push(json!({
                 "run_id":format!("e4-{}",slug(&name)),"host":self.host,"engine":"engine4-virtual-lab",
-                "domain":"virtual-lab","pdk":"gf180","corner":text(&case,"corner"),"params":case,
+                "domain":"virtual-lab","pdk":"gf180","corner":case["corner"],"params":case,
                 "metrics":metrics,"verdict":if data["passed"]==true {"PASS"} else {"FAIL"},
                 "artifact_paths":[path],"notes":notes
             }));

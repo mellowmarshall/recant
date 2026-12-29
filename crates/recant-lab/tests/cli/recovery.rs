@@ -1,0 +1,260 @@
+use super::*;
+
+const FILES: [&str; 5] = [
+    "lab.db",
+    "lab_runs.jsonl",
+    "lab_cards.jsonl",
+    "lab_edges.jsonl",
+    "cards/D.json",
+];
+
+fn seed(root: &Path) {
+    log(root, "first", "FAIL", &json!({"vb":0}));
+    log(root, "second", "PASS", &json!({"vb":1}));
+    run(
+        root,
+        &[
+            "log-card",
+            "--card-id",
+            "D",
+            "--kind",
+            "DEAD",
+            "--domain",
+            "simulation",
+            "--title",
+            "Power failure",
+            "--summary",
+            "Missing supply",
+            "--reopen-condition",
+            "Review supply trace",
+        ],
+    );
+}
+
+fn copy_store(source: &Path, dest: &Path) {
+    fs::create_dir_all(dest.join("cards")).unwrap();
+    for name in FILES {
+        let path = source.join(name);
+        if path.exists() {
+            fs::copy(path, dest.join(name)).unwrap();
+        }
+    }
+}
+
+fn snapshot(root: &Path) -> [Option<Vec<u8>>; 5] {
+    FILES.map(|name| fs::read(root.join(name)).ok())
+}
+
+const MISSING: u8 = 1;
+const SHRINK: u8 = 2;
+const BOTH: u8 = MISSING | SHRINK;
+
+fn args(flags: u8) -> Vec<&'static str> {
+    let mut args = vec!["rebuild"];
+    if flags & MISSING != 0 {
+        args.push("--allow-missing");
+    }
+    if flags & SHRINK != 0 {
+        args.push("--allow-shrink");
+    }
+    args
+}
+
+fn prepare(root: &Path, scenario: &str) {
+    let [db, runs, cards, edges, card] = FILES.map(|name| root.join(name));
+    let remove = |p: &Path| fs::remove_file(p).unwrap();
+    match scenario {
+        "complete" => {}
+        "missing-empty-mirror" => remove(&edges),
+        "missing-runs" => remove(&runs),
+        "recoverable-cards" => remove(&cards),
+        "lost-cards" => {
+            remove(&cards);
+            remove(&card);
+        }
+        "empty-runs" => write(runs, ""),
+        "trimmed-runs" => {
+            let content = fs::read_to_string(&runs).unwrap();
+            write(runs, format!("{}\n", content.lines().next().unwrap()));
+        }
+        "empty-cards" => write(cards, ""),
+        "missing-db" => remove(&db),
+        "cold-missing-edges" => {
+            remove(&db);
+            remove(&edges);
+        }
+        "corrupt-db" => write(db, "corrupt"),
+        "corrupt-empty" | "corrupt-empty-missing" => {
+            write(db, "corrupt");
+            write(runs, "");
+            write(cards, "");
+            remove(&card);
+            if scenario == "corrupt-empty-missing" {
+                remove(&edges);
+            }
+        }
+        _ => panic!("unexpected scenario {scenario}"),
+    }
+}
+
+#[test]
+fn thirteen_rebuild_scenarios_match_python_under_all_four_flag_combinations() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().join("seed");
+    seed(&base);
+    for (scenario, required) in [
+        ("complete", 0),
+        ("missing-empty-mirror", MISSING),
+        ("missing-runs", BOTH),
+        ("recoverable-cards", MISSING),
+        ("lost-cards", BOTH),
+        ("empty-runs", SHRINK),
+        ("trimmed-runs", SHRINK),
+        ("empty-cards", SHRINK),
+        ("missing-db", 0),
+        ("cold-missing-edges", MISSING),
+        ("corrupt-db", 0),
+        ("corrupt-empty", SHRINK),
+        ("corrupt-empty-missing", BOTH),
+    ] {
+        let source = tmp.path().join(scenario);
+        copy_store(&base, &source);
+        prepare(&source, scenario);
+        for flags in 0..=BOTH {
+            let root = source.join(format!("rust-{flags}"));
+            let py = source.join(format!("python-{flags}"));
+            copy_store(&source, &root);
+            copy_store(&source, &py);
+            let before = snapshot(&root);
+            let args = args(flags);
+            let rust = lab(&root).args(&args).output().unwrap();
+            let python = original(&py).args(&args).output().unwrap();
+            let expected = i32::from(flags & required != required);
+            assert_eq!(
+                rust.status.code(),
+                Some(expected),
+                "{scenario} {args:?} {rust:?}"
+            );
+            assert_eq!(
+                python.status.code(),
+                Some(expected),
+                "{scenario} {args:?} {python:?}"
+            );
+            if expected == 0 {
+                let actual: Value = serde_json::from_slice(&rust.stdout).unwrap();
+                assert_eq!(
+                    actual,
+                    serde_json::from_slice::<Value>(&python.stdout).unwrap(),
+                    "{scenario} {args:?}"
+                );
+                offsets(&root);
+                let stats = run(&root, &["stats"]);
+                for table in ["runs", "cards", "edges"] {
+                    assert_eq!(actual[table], stats[table], "{scenario} {args:?}");
+                }
+                if scenario == "recoverable-cards" {
+                    assert_eq!(run(&root, &["rebuild"])["cards"], 1);
+                }
+            } else {
+                assert_eq!(
+                    snapshot(&root),
+                    before,
+                    "changed files on rejection: {scenario} {args:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn standalone_cards_survive_without_both_overrides_when_database_is_unavailable() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().join("seed");
+    seed(&base);
+    for corrupt in [false, true] {
+        for flags in 0..=BOTH {
+            let root = tmp.path().join(format!("corrupt-{corrupt}-{flags}"));
+            copy_store(&base, &root);
+            if corrupt {
+                write(root.join("lab.db"), "corrupt");
+            } else {
+                fs::remove_file(root.join("lab.db")).unwrap();
+            }
+            write(root.join("lab_cards.jsonl"), "");
+            let before = snapshot(&root);
+            if flags == BOTH {
+                let result = run(&root, &args(flags));
+                assert_eq!(result["cards"], 0);
+                assert!(!root.join("cards/D.json").exists());
+                offsets(&root);
+            } else {
+                let error = rejects(&root, &args(flags));
+                assert!(error.contains("--allow-missing") && error.contains("--allow-shrink"));
+                assert_eq!(snapshot(&root), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn orphaned_sqlite_wal_shm_and_journal_cannot_replay_into_replacement() {
+    let tmp = tempdir().unwrap();
+    for mode in ["WAL", "DELETE"] {
+        let root = tmp.path().join(mode);
+        seed(&root);
+        checked(
+            python()
+                .arg("-c")
+                .arg(
+                    r#"
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+mode = sys.argv[2]
+db.execute("PRAGMA journal_mode=" + mode)
+db.execute("UPDATE runs SET verdict='PASS'")
+if mode == "WAL":
+    db.commit()
+os._exit(0)
+"#,
+                )
+                .arg(root.join("lab.db"))
+                .arg(mode)
+                .output()
+                .unwrap(),
+            0,
+        );
+        let sidecars = if mode == "WAL" {
+            vec!["lab.db-wal", "lab.db-shm"]
+        } else {
+            vec!["lab.db-journal"]
+        };
+        fs::remove_file(root.join("lab.db")).unwrap();
+        for file in &sidecars {
+            assert!(root.join(file).metadata().unwrap().len() > 0);
+        }
+        assert_eq!(run(&root, &["rebuild"])["runs"], 2);
+        for file in &sidecars {
+            assert!(!root.join(file).exists());
+        }
+        gate(&root, &json!({"vb":0}), true);
+        offsets(&root);
+    }
+}
+
+#[test]
+fn missing_store_meta_explains_recovery_and_init_replays_offsets() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    seed(root);
+    db(root).execute("DROP TABLE store_meta", []).unwrap();
+    for args in [&["check-retry", "--strict"][..], &["query"], &["stats"]] {
+        let error = rejects(root, args);
+        assert!(
+            error.contains("missing store_meta table, run init or rebuild"),
+            "{error}"
+        );
+    }
+    run(root, &["init"]);
+    offsets(root);
+    gate(root, &json!({"vb":0}), true);
+}

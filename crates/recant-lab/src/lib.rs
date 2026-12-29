@@ -11,6 +11,7 @@ mod query;
 mod rebuild;
 mod reports;
 mod retry;
+mod rules;
 mod schema;
 mod store;
 

@@ -221,7 +221,7 @@ fn export_and_missing_card_mirror_recovery_remain_rebuildable() {
     assert_eq!(original, fs::read(&path).unwrap());
     fs::remove_file(root.join("lab_cards.jsonl")).unwrap();
     rejects(root, &["rebuild", "--allow-shrink"]);
-    run(root, &["rebuild", "--allow-missing", "--allow-shrink"]);
+    run(root, &["rebuild", "--allow-missing"]);
     offsets(root);
     assert_eq!(run(root, &["rebuild"])["cards"], 1);
     gate(root, &json!({"launch":"edge","ramp_s":1e-6}), true);
@@ -238,7 +238,8 @@ fn explicit_empty_parameters_cannot_hide_a_failed_run() {
         &json!({"tag":"one","coil_id":"coil"}),
     );
     gate(root, &json!({}), true);
-    gate(root, &json!({"tag":"two","options":"new"}), true);
+    gate(root, &json!({"tag":"two","options":" "}), true);
+    gate(root, &json!({"tag":"two","options":"new"}), false);
     gate(root, &json!({"netlist_variant":"other"}), false);
 }
 
@@ -273,4 +274,99 @@ fn library_and_binary_share_one_store_and_one_gate() {
         "trial"
     );
     offsets(&root);
+}
+
+#[test]
+fn malformed_card_edits_cannot_disable_retries_or_run_logging() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    dead(root);
+    let mirror = root.join("lab_cards.jsonl");
+    let standalone = root.join("cards/D-1.json");
+    let rows = fs::read(&mirror).unwrap();
+    let card = fs::read(&standalone).unwrap();
+    let before = run(root, &["query", "--format", "json"]);
+    for (rules, message) in [
+        (json!({}), "match_rules must be an array"),
+        (json!([{"all":"x"}]), "expected an all array"),
+        (
+            json!([{"all":[{"field":"absent","eq":1},{"field":"v","near":5}]}]),
+            "unknown match rule operator",
+        ),
+    ] {
+        let measured = json!({"match_rules":rules}).to_string();
+        let err = rejects(
+            root,
+            &[
+                "log-card",
+                "--card-id",
+                "D-1",
+                "--measured",
+                &measured,
+                "--force",
+                "--reopen-reason",
+                "New probe measurements",
+            ],
+        );
+        assert!(err.contains(message), "{err}");
+        assert_eq!(rows, fs::read(&mirror).unwrap());
+        assert_eq!(card, fs::read(&standalone).unwrap());
+        assert_eq!(before, run(root, &["query", "--format", "json"]));
+    }
+    gate(root, &json!({"launch":"edge","ramp_s":1e-6}), true);
+    log(root, "next", "FAIL", &json!({"sample":45}));
+    gate(root, &json!({"sample":45}), true);
+    offsets(root);
+}
+
+#[test]
+fn array_rules_match_python_and_integer_bounds_remain_exact() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let large = "9".repeat(400);
+    let measured = format!(
+        r#"{{"match_rules":[
+        {{"all":[{{"field":"pair","eq":[1.0,2]}}]}},
+        {{"all":[{{"field":"steps","gte":9007199254740993}},{{"field":"steps","lte":9007199254740993}}]}},
+        {{"all":[{{"field":"upper","gte":{large}}}]}},
+        {{"all":[{{"field":"lower","lte":-{large}}}]}}
+    ]}}"#
+    );
+    run(
+        root,
+        &[
+            "log-card",
+            "--card-id",
+            "D-limits",
+            "--kind",
+            "DEAD",
+            "--domain",
+            "simulation",
+            "--title",
+            "Probe limits",
+            "--summary",
+            "Outside limits",
+            "--reopen-condition",
+            "Measure a new probe",
+            "--measured",
+            &measured,
+        ],
+    );
+    run(root, &["rebuild"]);
+    for (pair, blocked) in [(json!([1, 2]), true), (json!([1, 3]), false)] {
+        let params = json!({"pair":pair});
+        gate(root, &params, blocked);
+        let raw = params.to_string();
+        let args = ["check-retry", "--params", &raw, "--format", "json"];
+        assert_eq!(run(root, &args), json_output(original(root).args(args)));
+    }
+    for n in 9007199254740992_u64..=9007199254740994 {
+        gate(root, &json!({"steps":n}), n == 9007199254740993);
+    }
+    for (field, sign) in [("upper", ""), ("lower", "-")] {
+        for (digits, blocked) in [(399, false), (400, true), (401, true)] {
+            let raw = format!(r#"{{"{field}":{sign}{}}}"#, "9".repeat(digits));
+            gate(root, &serde_json::from_str(&raw).unwrap(), blocked);
+        }
+    }
 }

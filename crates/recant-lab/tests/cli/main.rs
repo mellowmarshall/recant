@@ -4,6 +4,7 @@ mod durability;
 mod gates;
 mod ingest;
 mod parity;
+mod recovery;
 
 use rusqlite::Connection;
 use serde_json::{Value, json};

@@ -3,12 +3,15 @@ use serde_json::{Number, Value, json};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
-fn number(n: &Number, physical: bool) -> Result<Number> {
+pub(crate) fn number(n: &Number, integral: bool) -> Result<Number> {
+    if n.as_str() == "-0" {
+        return Ok(0.into());
+    }
     if !n.as_str().contains(['.', 'e', 'E']) {
         return Ok(n.clone());
     }
     let f = n.as_f64().context("non-finite number")?;
-    if physical && f.fract() == 0.0 {
+    if integral && f.fract() == 0.0 {
         return Ok(if f == 0.0 {
             0.into()
         } else {
@@ -33,7 +36,15 @@ fn number(n: &Number, physical: bool) -> Result<Number> {
     Ok(shortest)
 }
 
-fn transform(v: &Value, physical: bool, legacy: bool) -> Result<Value> {
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Canonical,
+    Parameters,
+    Equality,
+}
+
+fn transform(v: &Value, mode: Mode) -> Result<Value> {
+    let physical = mode == Mode::Parameters;
     Ok(match v {
         Value::Object(map) => {
             let mut result = json!({});
@@ -59,12 +70,11 @@ fn transform(v: &Value, physical: bool, legacy: bool) -> Result<Value> {
                                 | "file"
                                 | "coil_json"
                                 | "coil_id"
-                        )
-                        || !legacy && k == "options")
+                        ))
                 {
                     continue;
                 }
-                let val = transform(value, physical, legacy)?;
+                let val = transform(value, mode)?;
                 if !physical || val != "" {
                     result[k] = val;
                 }
@@ -75,11 +85,11 @@ fn transform(v: &Value, physical: bool, legacy: bool) -> Result<Value> {
         Value::Array(values) => Value::Array(
             values
                 .iter()
-                .map(|x| transform(x, physical, legacy))
+                .map(|x| transform(x, mode))
                 .collect::<Result<_>>()?,
         ),
         Value::String(s) if physical => Value::from(s.trim()),
-        Value::Number(n) => Value::Number(number(n, physical)?),
+        Value::Number(n) => Value::Number(number(n, mode != Mode::Canonical)?),
         _ => v.clone(),
     })
 }
@@ -104,16 +114,27 @@ fn ascii_json(v: &Value, pretty: bool) -> Result<String> {
 }
 
 pub(crate) fn canonical(v: &Value) -> Result<String> {
-    ascii_json(&transform(v, false, false)?, false)
+    ascii_json(&transform(v, Mode::Canonical)?, false)
 }
 
 pub(crate) fn pretty(v: &Value) -> Result<String> {
-    ascii_json(&transform(v, false, false)?, true)
+    ascii_json(&transform(v, Mode::Canonical)?, true)
 }
 
 #[doc = "Return only the physical parameters, in canonical key order."]
 pub fn normalize_params(v: &Value) -> Result<Value> {
-    transform(v, true, false)
+    transform(v, Mode::Parameters)
+}
+
+pub(crate) fn equality_target(v: &Value) -> Result<Value> {
+    transform(v, Mode::Equality)
+}
+
+pub(crate) fn scalar_text(v: &Value, key: &str) -> Result<String> {
+    match &v[key] {
+        Value::Number(n) => Ok(number(n, false)?.to_string()),
+        _ => Ok(text(v, key).to_owned()),
+    }
 }
 
 pub(crate) fn digest(text: &str) -> String {
@@ -132,7 +153,7 @@ pub(crate) fn normalized_hash(clean: &Value) -> Result<String> {
 pub(crate) fn stored_params(raw: &Value, replay: bool) -> Result<String> {
     let v = field(raw, "params", json!({}))?;
     ensure!(v.is_object() || replay, "params must be an object");
-    ascii_json(&transform(&v, true, replay)?, false)
+    ascii_json(&normalize_params(&v)?, false)
 }
 
 pub(crate) fn field(v: &Value, key: &str, default: Value) -> Result<Value> {

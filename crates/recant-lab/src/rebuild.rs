@@ -6,13 +6,22 @@ use rusqlite::{Connection, ErrorCode};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-fn live_counts(path: &Path) -> Result<Option<[i64; 3]>> {
+enum Live {
+    Missing,
+    Corrupt,
+    Counts([i64; 3]),
+}
+
+fn live_counts(path: &Path) -> Result<Live> {
     if !path.try_exists()? {
-        return Ok(Some([0; 3]));
+        return Ok(Live::Missing);
+    }
+    if path.metadata()?.len() == 0 {
+        return Ok(Live::Corrupt);
     }
     let read = || -> Result<_> {
         let conn = connect(path)?;
@@ -25,7 +34,7 @@ fn live_counts(path: &Path) -> Result<Option<[i64; 3]>> {
         Ok(counts)
     };
     match read() {
-        Ok(counts) => Ok(Some(counts)),
+        Ok(counts) => Ok(Live::Counts(counts)),
         Err(e)
             if matches!(
                 e.downcast_ref::<rusqlite::Error>()
@@ -33,10 +42,21 @@ fn live_counts(path: &Path) -> Result<Option<[i64; 3]>> {
                 Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
             ) =>
         {
-            Ok(None)
+            Ok(Live::Corrupt)
         }
         Err(e) => Err(e),
     }
+}
+
+fn remove_sidecars(root: &Path) -> Result<()> {
+    for name in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
+        match fs::remove_file(root.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 fn card_files(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -89,7 +109,6 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
                 "missing {}, pass --allow-missing",
                 path.display()
             );
-            ensure!(allow_shrink, "missing mirror, also pass --allow-shrink");
             let mut mirror = NamedTempFile::new_in(root)?;
             let count = if table == Table::Cards && dir.try_exists()? {
                 recover_cards(&tx, &dir, &mut mirror)?
@@ -103,14 +122,10 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         };
         let count = table.count(&tx)?;
         let name = table.name();
-        if live.is_some_and(|counts| counts[i] > count) {
+        if matches!(live, Live::Counts(counts) if counts[i] > count) {
             ensure!(
                 allow_shrink,
                 "refusing to shrink {name}, pass --allow-shrink"
-            );
-            ensure!(
-                allow_missing,
-                "refusing to shrink {name}, also pass --allow-missing"
             );
         }
         result[format!("replayed_{name}")] = replayed.into();
@@ -118,7 +133,7 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         total += count;
     }
     ensure!(
-        allow_shrink || live.is_some() || total > 0,
+        allow_shrink || !matches!(live, Live::Corrupt) || total > 0,
         "refusing to replace corrupt database with empty mirrors, pass --allow-shrink"
     );
     tx.commit()?;
@@ -138,30 +153,38 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         staged.push(stage_card(&dir, &row)?);
     }
     drop(cards);
-    let previous = card_files(&dir)?;
+    let obsolete: Vec<_> = card_files(&dir)?
+        .into_iter()
+        .filter(|path| {
+            !path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| keep.contains(name))
+        })
+        .collect();
+    ensure!(
+        obsolete.is_empty() || matches!(live, Live::Counts(_)) || (allow_missing && allow_shrink),
+        "refusing to delete standalone cards without a valid database, pass --allow-missing and --allow-shrink"
+    );
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.close().map_err(|(_, e)| e)?;
     tmp.as_file().sync_all()?;
-    for name in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
-        let path = root.join(name);
-        ensure!(!path.try_exists()?, "SQLite sidecar {name} still active");
+    if matches!(live, Live::Missing) {
+        remove_sidecars(root)?;
     }
     for (mirror, path) in mirrors {
         mirror.persist_noclobber(path)?;
     }
     tmp.persist(db)?;
+    if !matches!(live, Live::Missing) {
+        remove_sidecars(root)?;
+    }
     File::open(root)?.sync_all()?;
     for (card, path) in staged {
         card.persist(path)?;
     }
-    for p in previous {
-        if !p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|name| keep.contains(name))
-        {
-            fs::remove_file(p)?;
-        }
+    for path in obsolete {
+        fs::remove_file(path)?;
     }
     File::open(dir)?.sync_all()?;
     Ok(result)

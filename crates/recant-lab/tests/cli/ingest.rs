@@ -52,12 +52,20 @@ fn raw_engine4_failures_and_invalid_variant_have_exact_retry_parity() {
         dir.join("dir_SS.json"),
         json!({"case":failed,"passed":false,"slips":5,"logic":{"word_errors":3}}).to_string(),
     );
+    let mut tight = case.clone();
+    tight["tag"] = "tol_tight_TT".into();
+    tight["steps"] = 400.into();
+    tight["options"] = "trtol=7 reltol=3e-5".into();
+    write(
+        dir.join("tol_tight_TT.json"),
+        json!({"case":tight,"passed":false}).to_string(),
+    );
     let summary = json_output(
         lab(&root)
             .args(["ingest-engines", "--source-root"])
             .arg(&src),
     );
-    assert_eq!(summary["engine4_runs"], 3);
+    assert_eq!(summary["engine4_runs"], 4);
     json_output(
         original(&py)
             .args(["ingest-program", "--source-root"])
@@ -70,7 +78,12 @@ fn raw_engine4_failures_and_invalid_variant_have_exact_retry_parity() {
     case["freq_hz"] = 1000000.into();
     let mut variant = case.clone();
     variant["netlist_variant"] = "invalid_pb0".into();
-    for (p, blocked) in [(&case, false), (&failed, true), (&variant, true)] {
+    for (p, blocked) in [
+        (&case, false),
+        (&failed, true),
+        (&variant, true),
+        (&tight, true),
+    ] {
         gate(&root, p, blocked);
         let path = tmp.path().join("params.json");
         write(&path, p.to_string());
@@ -86,13 +99,15 @@ fn raw_engine4_failures_and_invalid_variant_have_exact_retry_parity() {
         assert_eq!(run(&root, &args), json_output(original(&root).args(args)));
     }
     failed["options"] = "solver override".into();
-    gate(&root, &failed, true);
+    gate(&root, &failed, false);
+    tight["options"] = "".into();
+    gate(&root, &tight, false);
     let res = json_output(
         lab(&root)
             .args(["ingest-program", "--source-root"])
             .arg(&src),
     );
-    assert_eq!(res["runs_preserved"], 3);
+    assert_eq!(res["runs_preserved"], 4);
     assert_eq!(res["runs_changed"], 0);
 }
 

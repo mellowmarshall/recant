@@ -23,7 +23,12 @@ fn python_canonical_hash_vectors_and_cli_bytes() {
         r#"{"x":[1.2345678901234567,1e-7,-1e-5,1e16,1e100,184467440737095516190,5e-324],"netlist_variant":"invalid_pb0"}"#.to_owned(),
         r#"{" RUN_ID ":"abc","x":1,"X":2,"y":{"file":"z","artifact_path":"unused","created_at":"unused","ratio":0.3333333333333333}}"#.to_owned(),
         "{}".to_owned(),
+        r#"{"vb":-0,"array":[-0,-0.0]}"#.to_owned(),
+        r#"{"vb":0,"array":[0,0]}"#.to_owned(),
+        r#"{" Options ":" trtol=7 reltol=3e-5 ","steps":400,"tag":"tol_tight_TT"}"#.to_owned(),
+        r#"{"steps":400,"options":" "}"#.to_owned(),
     ];
+    let explicit_cases = cases.len();
     for exponent in -320..=280 {
         cases.push(format!(r#"{{"frequency":-3.141592653589793e{exponent}}}"#));
     }
@@ -43,6 +48,8 @@ with open(sys.argv[1]) as f:
             .arg(file),
     );
     assert_eq!(expected[0], expected[1]);
+    assert_eq!(expected[7], expected[8]);
+    assert_ne!(expected[9], expected[10]);
     for (index, case) in cases.iter().enumerate() {
         let params: Value = serde_json::from_str(case).unwrap();
         assert_eq!(
@@ -50,14 +57,14 @@ with open(sys.argv[1]) as f:
             expected[index],
             "{case}"
         );
-        if index < 7 {
+        if index < explicit_cases {
             let row = log(root, &format!("case-{index}"), "PASS", &params);
             assert_eq!(row["run"]["params_hash"], expected[index], "{case}");
         }
     }
     assert_eq!(
         normalize_params(&json!({" Options ":"change","Mode":" keep ","coil_id":"x"})).unwrap(),
-        json!({"mode":"keep"})
+        json!({"mode":"keep","options":"change"})
     );
 }
 
@@ -134,10 +141,11 @@ fn sqlite_schema_jsonl_and_pretty_files_match_python_byte_for_byte() {
 }
 
 #[test]
-fn old_nonempty_options_are_preserved_on_replay_and_cannot_bypass_retry() {
+fn nonempty_options_are_physical_across_both_writers_and_rebuild() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let raw = r#"{"case":32,"options":"trtol=7 reltol=3e-5"}"#;
+    let params: Value = serde_json::from_str(raw).unwrap();
     let original_run = json_output(original(root).args([
         "log-run",
         "--run-id",
@@ -149,27 +157,65 @@ fn old_nonempty_options_are_preserved_on_replay_and_cannot_bypass_retry() {
         "--params",
         raw,
     ]));
-    let p = json!({"case":32});
-    gate(root, &p, true);
-    run(root, &["rebuild"]);
-    gate(root, &json!({"case":32,"options":"new"}), true);
+    gate(root, &params, true);
+    gate(root, &json!({"case":32}), false);
+    let new = log(root, "new", "FAIL", &params);
+    assert_eq!(new["run"]["params_json"], raw);
     assert_eq!(
-        run(root, &["query", "--format", "json"])["runs"][0]["params_hash"],
+        new["run"]["params_hash"],
         original_run["run"]["params_hash"]
     );
-    let new = log(
-        root,
-        "new",
-        "FAIL",
-        &json!({"case":33,"options":"nonempty"}),
-    );
-    assert_eq!(new["run"]["params_json"], r#"{"case":33}"#);
-    gate(root, &json!({"case":33,"options":"changed"}), true);
+    let plain = log(root, "plain", "FAIL", &json!({"case":33,"options":""}));
+    assert_eq!(plain["run"]["params_json"], r#"{"case":33}"#);
+    run(root, &["rebuild"]);
+    gate(root, &params, true);
+    gate(root, &json!({"case":32,"options":"new"}), false);
+    gate(root, &json!({"case":33,"options":" "}), true);
+    gate(root, &json!({"case":33,"options":"changed"}), false);
     gate(
         root,
         &json!({"case":33,"netlist_variant":"invalid_case"}),
         false,
     );
+    let args = ["check-retry", "--format", "json", "--params", raw];
+    let retry = run(root, &args);
+    assert_eq!(retry, json_output(original(root).args(args)));
+    assert_eq!(retry["failed_runs"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn signed_integer_zero_blocks_both_ways_and_numeric_metadata_matches_python() {
+    for (logged, proposed) in [("-0", "0"), ("0", "-0")] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("rust");
+        let py = tmp.path().join("py");
+        let file = tmp.path().join("run.json");
+        write(
+            &file,
+            format!(
+                r#"{{"run_id":"zero","created_at":"2026-01-01T00:00:00Z","domain":"simulation","verdict":"FAIL",
+            "params":{{"vb":{logged}}},"metrics":{{"voltage":-0,"zeros":[-0,-0.0]}},"corner":1.0,"pdk":180,"notes":1e-6}}"#
+            ),
+        );
+        let args = ["log-run", "--json", file.to_str().unwrap()];
+        let result = run(&root, &args);
+        assert_eq!(result["run"], json_output(original(&py).args(args))["run"]);
+        assert_eq!(result["run"]["params_json"], r#"{"vb":0}"#);
+        assert_eq!(
+            result["run"]["metrics_json"],
+            r#"{"voltage":0,"zeros":[0,-0.0]}"#
+        );
+        let proposal = format!(r#"{{"vb":{proposed}}}"#);
+        let args = ["check-retry", "--strict", "--params", &proposal];
+        let out = checked(lab(&root).args(args).output().unwrap(), 2);
+        assert!(out.contains("BLOCKED"));
+        run(&root, &["rebuild"]);
+        assert_eq!(checked(lab(&root).args(args).output().unwrap(), 2), out);
+        assert_eq!(
+            fs::read(root.join("lab_runs.jsonl")).unwrap(),
+            fs::read(py.join("lab_runs.jsonl")).unwrap()
+        );
+    }
 }
 
 #[test]

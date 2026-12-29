@@ -1,90 +1,11 @@
-use crate::normalize::{
-    compute_params_hash, field, normalize_params, normalized_hash, strings, text,
-};
+use crate::normalize::{field, normalize_params, normalized_hash, strings, text};
 use crate::schema::record;
 use crate::store::Store;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-
-fn folded(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect()
-}
-
-fn matches_condition(params: &Value, cond: &Value) -> Result<bool> {
-    let lookup = |alias: &str| params.get(alias.trim().to_lowercase());
-    let value = match &cond["field"] {
-        Value::String(name) => lookup(name),
-        Value::Array(names) => names.iter().filter_map(Value::as_str).find_map(lookup),
-        _ => anyhow::bail!("invalid match rule field"),
-    };
-    let Some(value) = value else { return Ok(false) };
-    if let Some(target) = cond.get("eq") {
-        return Ok(match (value, target) {
-            (Value::String(a), Value::String(b)) => a.trim().to_lowercase() == b.to_lowercase(),
-            (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
-            _ => value == target,
-        });
-    }
-    if let Some(pat) = cond.get("contains") {
-        let needle = folded(pat.as_str().context("contains requires a string")?);
-        return Ok(
-            !needle.is_empty() && value.as_str().is_some_and(|s| folded(s).contains(&needle))
-        );
-    }
-    for op in ["gte", "lte", "gt", "lt"] {
-        if let Some(v) = cond.get(op) {
-            let Some(n) = value.as_f64() else {
-                return Ok(false);
-            };
-            let t = v
-                .as_f64()
-                .or_else(|| v.as_str()?.parse().ok())
-                .context("invalid numeric threshold")?;
-            return Ok(match op {
-                "gte" => n >= t,
-                "lte" => n <= t,
-                "gt" => n > t,
-                _ => n < t,
-            });
-        }
-    }
-    anyhow::bail!("unknown match rule operator")
-}
-
-fn match_rules(params: &Value, measured: &Value, reasons: &mut Vec<String>) -> Result<()> {
-    let Some(rules) = measured.get("match_rules") else {
-        return Ok(());
-    };
-    for (idx, rule) in rules
-        .as_array()
-        .context("match_rules must be an array")?
-        .iter()
-        .enumerate()
-    {
-        let conditions = rule["all"].as_array().context("invalid match rule")?;
-        ensure!(!conditions.is_empty(), "empty match rule");
-        let mut hit = true;
-        for cond in conditions {
-            hit &= matches_condition(params, cond)?;
-        }
-        if hit {
-            let label = rule["name"]
-                .as_str()
-                .map_or_else(|| format!("rule_{idx}"), String::from);
-            let reason = format!("rule:{label}");
-            if !reasons.contains(&reason) {
-                reasons.push(reason);
-            }
-        }
-    }
-    Ok(())
-}
 
 fn specific(tags: &[String]) -> BTreeSet<String> {
     tags.iter()
@@ -93,28 +14,18 @@ fn specific(tags: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
+const FAILED_RUNS: &str = "SELECT run_id,verdict,domain,created_at,notes
+        FROM runs WHERE params_hash=?1 AND verdict IN ('FAIL','BLOCK','RUNAWAY') AND run_id!=?2
+        ORDER BY created_at DESC";
+
 fn failures(db: &Connection, hash: &str, exclude: &str) -> Result<Vec<Value>> {
-    let mut failed = vec![];
     if hash.is_empty() {
-        return Ok(failed);
+        return Ok(vec![]);
     }
-    let sql = r#"SELECT run_id,verdict,domain,created_at,notes,params_hash,params_json
-        FROM runs WHERE verdict IN ('FAIL','BLOCK','RUNAWAY') AND run_id!=?1
-        AND (params_hash=?2 OR instr(params_json,'"options":')>0)
-        ORDER BY created_at DESC"#;
-    let mut stmt = db.prepare(sql)?;
-    for row in stmt.query_map([exclude, hash], record)? {
-        let mut row = row?;
-        if row["params_hash"] != hash
-            && compute_params_hash(&field(&row, "params", json!({}))?)? != hash
-        {
-            continue;
-        }
-        row.as_object_mut().unwrap().remove("params_hash");
-        row.as_object_mut().unwrap().remove("params_json");
-        failed.push(row);
-    }
-    Ok(failed)
+    let mut stmt = db.prepare(FAILED_RUNS)?;
+    Ok(stmt
+        .query_map([hash, exclude], record)?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn check(
@@ -147,7 +58,12 @@ pub fn check(
             .map(|id| format!("evidence_run:{id}"))
             .collect();
         if domain.is_empty() || text(&row, "domain").to_lowercase() == domain.to_lowercase() {
-            match_rules(&clean, &field(&row, "measured", json!({}))?, &mut reasons)?;
+            let measured = field(&row, "measured", json!({}))?;
+            for rule in crate::rules::parse(&measured)? {
+                if rule.matches(&clean) && !reasons.contains(&rule.reason) {
+                    reasons.push(rule.reason);
+                }
+            }
             let card_tags = specific(&strings(&row, "tags")?);
             let hits: Vec<_> = requested
                 .intersection(&card_tags)
@@ -220,4 +136,41 @@ pub fn brief(result: &Value, domain: &str) -> String {
         lines.push(format!("  Reopen only if: {}", text(c, "reopen_condition")));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log_run;
+    use tempfile::tempdir;
+
+    #[test]
+    fn zero_spellings_share_the_indexed_failure_key() {
+        let zero: Value = serde_json::from_str(r#"{"vb":-0}"#).unwrap();
+        for (recorded, proposed) in [(zero.clone(), json!({"vb":0})), (json!({"vb":0}), zero)] {
+            let dir = tempdir().unwrap();
+            let root = dir.path();
+            let raw = json!({"run_id":"z","domain":"test","verdict":"FAIL","params":recorded});
+            log_run(root, raw, &[], None).unwrap();
+            let result = check_retry(root, "test", &proposed, &[]).unwrap();
+            assert_eq!(result["blocked"], true);
+            let store = Store::open(root, false).unwrap();
+            let mut stmt = store
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {FAILED_RUNS}"))
+                .unwrap();
+            let plan = stmt
+                .query_map([text(&result, "params_hash"), ""], |row| {
+                    row.get::<_, String>(3)
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert!(
+                plan.iter()
+                    .any(|step| step.contains("idx_runs_params_hash")),
+                "{plan:?}"
+            );
+        }
+    }
 }

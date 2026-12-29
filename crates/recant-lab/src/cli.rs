@@ -70,12 +70,12 @@ enum Action {
     Rebuild {
         #[arg(
             long,
-            help = "Permit a missing mirror. Supply both flags for missing mirrors or fewer records"
+            help = "Permit absent mirrors. Use both flags to discard standalone cards without a valid database"
         )]
         allow_missing: bool,
         #[arg(
             long,
-            help = "Permit fewer records. Supply both flags for missing mirrors or fewer records"
+            help = "Permit fewer records or an empty replacement for a corrupt database"
         )]
         allow_shrink: bool,
     },

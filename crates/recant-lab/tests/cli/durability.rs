@@ -321,33 +321,6 @@ fn corrupt_db_needs_shrink_approval_for_empty_replacement() {
 }
 
 #[test]
-fn no_single_flag_authorizes_missing_empty_mirror_or_shrink_alone() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path();
-    log(root, "one", "FAIL", &json!({"width":4}));
-    fs::remove_file(root.join("lab_edges.jsonl")).unwrap();
-    for flag in ["--allow-shrink", "--allow-missing"] {
-        rejects(root, &["rebuild", flag]);
-        assert!(!root.join("lab_edges.jsonl").exists());
-    }
-    run(root, &["rebuild", "--allow-missing", "--allow-shrink"]);
-    write(root.join("lab_runs.jsonl"), "");
-    for flag in ["--allow-shrink", "--allow-missing"] {
-        rejects(root, &["rebuild", flag]);
-    }
-    assert_eq!(
-        db(root)
-            .query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        run(root, &["rebuild", "--allow-missing", "--allow-shrink"])["runs"],
-        0
-    );
-}
-
-#[test]
 fn corrupt_edge_tail_does_not_publish_any_pending_card() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

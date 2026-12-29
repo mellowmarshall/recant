@@ -200,7 +200,8 @@ impl<'a> Store<'a> {
             init(root)?;
         }
         let mut conn = connect(&db)?;
-        if create && !conn.table_exists(None, "store_meta")? {
+        if !conn.table_exists(None, "store_meta")? {
+            ensure!(create, "missing store_meta table, run init or rebuild");
             for t in TABLES {
                 t.count(&conn)?;
             }

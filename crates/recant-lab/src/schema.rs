@@ -1,4 +1,4 @@
-use crate::normalize::{canonical, digest, field, stored_params, strings, text};
+use crate::normalize::{canonical, digest, field, scalar_text, stored_params, strings, text};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params_from_iter};
 use serde_json::{Value, json};
@@ -233,7 +233,7 @@ fn run(raw: &Value, replay: bool) -> Result<Value> {
         "thread_link",
         "notes",
     ] {
-        v[k] = text(raw, k).into();
+        v[k] = scalar_text(raw, k)?.into();
     }
     Ok(v)
 }
@@ -249,6 +249,8 @@ fn card(raw: &Value) -> Result<Value> {
         ensure!(!text(raw, k).is_empty(), "{k} is required");
     }
     let condition = text(raw, "reopen_condition");
+    let measured = field(raw, "measured", json!({}))?;
+    crate::rules::parse(&measured)?;
     let tags: Vec<_> = strings(raw, "tags")?
         .iter()
         .map(|s| s.to_lowercase())
@@ -256,7 +258,7 @@ fn card(raw: &Value) -> Result<Value> {
     let mut v = json!({
         "card_id":id,"kind":kind,
         "tags_json":canonical(&json!(tags))?,
-        "measured_json":canonical(&field(raw,"measured",json!({}))?)?,
+        "measured_json":canonical(&measured)?,
         "evidence_ids_json":canonical(&json!(strings(raw,"evidence_ids")?))?,
         "reopen_condition":if kind=="DEAD" {meaningful(condition)?} else {condition.to_owned()},
     });
@@ -289,5 +291,5 @@ fn edge(raw: &Value) -> Result<Value> {
         ),
         "invalid relation"
     );
-    Ok(json!({"src_id":src,"dst_id":dst,"relation":relation,"notes":text(raw,"notes")}))
+    Ok(json!({"src_id":src,"dst_id":dst,"relation":relation,"notes":scalar_text(raw,"notes")?}))
 }

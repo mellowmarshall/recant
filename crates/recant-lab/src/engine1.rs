@@ -227,8 +227,8 @@ pub fn collect(src: &mut Source<'_>) -> Result<Value> {
                 &format!("e1-char-{name}"),
                 &format!("Engine 1 cell characterization ({file})"),
             );
-            row["pdk"] = text(&c, "pdk").into();
-            row["corner"] = c["corner"].as_str().unwrap_or("TT").into();
+            row["pdk"] = c["pdk"].clone();
+            row["corner"] = c.get("corner").cloned().unwrap_or_else(|| "TT".into());
             row["params"] = select(&c, &["waveform", "f_clk_hz", "vdd_v", "pdk"]);
             row["metrics"] = compact(&c["cells"][0]);
             row["artifact_paths"] = json!([path]);

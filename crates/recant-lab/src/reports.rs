@@ -191,7 +191,7 @@ pub fn collect(src: &mut Source<'_>) -> Result<()> {
             let rel = rel.to_string_lossy();
             src.runs.push(json!({"run_id":format!("artifact-{}-{}",slug(&name),slug(&rel)),
                 "engine":"program-artifact","domain":domain(&name),"pdk":pdk(&format!("{name} {rel}")),
-                "corner":text(&data,"corner"),"params":{"directory":name,"artifact":rel},
+                "corner":data["corner"],"params":{"directory":name,"artifact":rel},
                 "metrics":compact(&data),"verdict":verdict(&data),"artifact_paths":[path],
                 "notes":format!("Indexed artifact {name}/{rel}.json")}));
         }

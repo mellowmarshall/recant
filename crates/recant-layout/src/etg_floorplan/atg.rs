@@ -91,7 +91,7 @@ pub struct AtgGateInput {
     pub net_id: String,
     #[doc = "Number of connected sites k."]
     pub terminal_count: usize,
-    #[doc = "2D convex-hull perimeter of the placed terminal sites in micrometres."]
+    #[doc = "Effective ETG perimeter in micrometres (2D convex-hull perimeter plus 2 * vertical 3D span)."]
     pub hull_perimeter_um: f64,
     #[doc = "Full logical bit width log2(d)."]
     pub bit_width: u16,

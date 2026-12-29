@@ -96,7 +96,11 @@ pub fn etg_wire_capacity_bit_um(points: &[Point2D], bit_width: u16) -> Result<f6
     if bit_width == 0 {
         return Err(EtgError::Invalid("bit_width"));
     }
-    Ok(0.5 * hull_perimeter(points)? * f64::from(bit_width))
+    let val = 0.5 * hull_perimeter(points)? * f64::from(bit_width);
+    if !val.is_finite() {
+        return Err(EtgError::NonFinite);
+    }
+    Ok(val)
 }
 
 #[doc = "Classical half-perimeter wirelength (HPWL) scaled by bit width."]
@@ -120,7 +124,11 @@ pub fn hpwl_bit_um(points: &[Point2D], bit_width: u16) -> Result<f64> {
         min_y = min_y.min(p.y_um);
         max_y = max_y.max(p.y_um);
     }
-    Ok(((max_x - min_x) + (max_y - min_y)) * f64::from(bit_width))
+    let val = ((max_x - min_x) + (max_y - min_y)) * f64::from(bit_width);
+    if !val.is_finite() {
+        return Err(EtgError::NonFinite);
+    }
+    Ok(val)
 }
 
 #[doc = "Single-axis 1D projection span max(dx, dy) * bit_width representing a 2-way cut lower bound."]
@@ -144,5 +152,9 @@ pub fn single_axis_span_bit_um(points: &[Point2D], bit_width: u16) -> Result<f64
         min_y = min_y.min(p.y_um);
         max_y = max_y.max(p.y_um);
     }
-    Ok((max_x - min_x).max(max_y - min_y) * f64::from(bit_width))
+    let val = (max_x - min_x).max(max_y - min_y) * f64::from(bit_width);
+    if !val.is_finite() {
+        return Err(EtgError::NonFinite);
+    }
+    Ok(val)
 }

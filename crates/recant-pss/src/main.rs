@@ -2,7 +2,7 @@
 use std::env;
 
 fn main() -> std::process::ExitCode {
-    if env::args().nth(1).as_deref() == Some("--help") {
+    if env::args().skip(1).any(|s| s == "--help") {
         println!(
             "recant-pss WORKSPACE fredkin|sram|array|asap7|xor|weak|mac-a|mac-b|row
   --live                 compare with ngspice 45.2
@@ -16,7 +16,21 @@ fn main() -> std::process::ExitCode {
   --seeds A,B            Fredkin words in 0..7
   --copies N --expanded  scale identical loads and expand live replicas
   --tank                 use autonomous resonant clocks
-  --asta FILE            export a live single-tile characterization"
+  --asta FILE            export a live single-tile characterization
+
+recant-pss discover WORKSPACE fredkin|xor|weak|external [--deck FILE]
+  --lab FILE             lab.db with DEAD cards (default WORKSPACE/lab.db)
+  --budget N --top K     distinct proposals and live global finalists (64, 4)
+  --steps N              screening steps per clock (192)
+  --intervals N          BSIM intervals per 2 V (48, minimum 64 for weak SS)
+  --deck FILE            use a supported extracted deck and its circuit name
+  For external, supply a flat cell with title * pss VDD HZ ORBIT
+  Mname d g s body pass|keeper|clamp|restore, Cname a b NUMBERf
+  * bit false_node true_node phase binary_word (one digit per cycle)
+  Use 0, vdd, ld, ldb, s0..s3 as ports. NMOS bodies go to 0, PMOS to vdd.
+  Reports TT 27 C, SS -40 C and FF 125 C. Also verifies each rail/waveform class leader.
+  Uses pass widths 280 to 700 nm, keeper widths 280 to 420 nm, weak clamp lengths
+  600 to 1500 nm, troughs -250 to 0 mV and signed third harmonic up to 25%."
         );
         return std::process::ExitCode::SUCCESS;
     }

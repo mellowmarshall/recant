@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+#[derive(Clone)]
 pub struct Fet {
     pub nodes: [usize; 3],
     pub body: usize,
@@ -8,12 +9,14 @@ pub struct Fet {
     pub weak: bool,
 }
 
+#[derive(Clone)]
 pub struct Bit {
     pub pair: [usize; 2],
     pub phase: usize,
     pub values: Vec<usize>,
 }
 
+#[derive(Clone)]
 pub struct Circuit {
     pub names: Vec<String>,
     pub ids: HashMap<String, usize>,
@@ -25,6 +28,8 @@ pub struct Circuit {
     pub vdd: f64,
     pub hz: f64,
     pub low: f64,
+    pub third: f64,
+    pub shifted: bool,
     pub orbit: usize,
     pub copies: usize,
     pub tank: Option<Tank>,
@@ -47,6 +52,8 @@ impl Circuit {
             vdd,
             hz,
             low,
+            third: 0.,
+            shifted: false,
             orbit,
             copies: 1,
             tank: None,
@@ -71,7 +78,9 @@ impl Circuit {
     }
 
     pub fn clock(&self, k: usize, t: f64) -> f64 {
-        self.low + 0.5 * (self.vdd - self.low) * (1. + (TAU * t - k as f64 * FRAC_PI_2).sin())
+        let angle = TAU * t - k as f64 * FRAC_PI_2;
+        let (dc, a1, a3) = self.amplitudes();
+        dc + a1 * angle.sin() + a3 * (3. * angle).sin()
     }
 
     pub fn node(&mut self, name: String) -> usize {
@@ -145,6 +154,7 @@ impl Circuit {
     }
 }
 
+#[derive(Clone)]
 pub struct Tank {
     pub c: f64,
     pub l: f64,
@@ -156,8 +166,9 @@ pub struct Tank {
 }
 
 pub const DRIVE: &str = "nmos_3p3 w=0.5u l=0.28u ad=0.24p as=0.24p pd=1.96u ps=1.96u";
-const KEEP: &str = "nmos_3p3 w=0.28u l=0.28u ad=0.1344p as=0.1344p pd=1.52u ps=1.52u";
-const RESTORE: &str = "pmos_3p3 w=1u l=0.28u ad=0.48p as=0.48p pd=2.96u ps=2.96u";
+pub const WEAK: &str = "nmos_3p3 w=0.28u l=1u ad=0.1344p as=0.1344p pd=1.52u ps=1.52u";
+pub const KEEP: &str = "nmos_3p3 w=0.28u l=0.28u ad=0.1344p as=0.1344p pd=1.52u ps=1.52u";
+pub const RESTORE: &str = "pmos_3p3 w=1u l=0.28u ad=0.48p as=0.48p pd=2.96u ps=2.96u";
 
 pub fn array(n: usize, columns: usize) -> Circuit {
     let mut c = Circuit::new(1.9, 1e6, 0., 1);
@@ -361,12 +372,7 @@ pub fn xor(low: f64, clamped: bool) -> Circuit {
                     if b == control {
                         c.fet(d, g[z], clk, DRIVE);
                         if clamped {
-                            c.fet(
-                                d,
-                                g[1 - z],
-                                0,
-                                "nmos_3p3 w=0.28u l=1u ad=0.1344p as=0.1344p pd=1.52u ps=1.52u",
-                            );
+                            c.fet(d, g[1 - z], 0, WEAK);
                         }
                     } else {
                         for value in 0..2 {

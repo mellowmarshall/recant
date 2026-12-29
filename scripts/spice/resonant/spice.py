@@ -13,11 +13,19 @@ def digest(path):
 
 
 class Spice:
-    def __init__(self, root, process):
+    def __init__(self, root, process, corner="TT"):
         self.root = Path(root).resolve()
         if any(c.isspace() for c in str(self.root)):
             raise ValueError("SPICE workspace path must be free of whitespace")
         self.process = process
+        self.corner = corner
+        section, self.temp = {
+            "TT": ("typical", 27),
+            "SS": ("ss", -40),
+            "FF": ("ff", 125),
+        }[corner]
+        if process != "gf180" and corner != "TT":
+            raise ValueError("non-typical tables require GF180")
         self.binary = self.root / "ngspice"
         version = subprocess.check_output([self.binary, "--version"], text=True)
         if "ngspice-45.2 " not in version:
@@ -29,7 +37,7 @@ class Spice:
             }
             self.header = f""".include {self.root}/design.ngspice
 .param sw_stat_global=0 sw_stat_mismatch=0
-.lib {self.root}/sm141064.ngspice typical"""
+.lib {self.root}/sm141064.ngspice {section}"""
             self.init = ""
         elif process == "asap7":
             pins = {
@@ -44,10 +52,10 @@ class Spice:
             if digest(self.root / file) != expected:
                 raise ValueError(f"model checksum mismatch for {file}")
 
-    def run(self, circuit, actions, temp=27):
+    def run(self, circuit, actions, temp=None):
         deck = f"""* resonant {self.process}
 {self.header}
-.temp {temp}
+.temp {self.temp if temp is None else temp}
 .option klu method=trap maxord=2 gmin=1e-14 reltol=8e-5 abstol=1e-13
 {circuit}
 .control

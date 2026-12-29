@@ -60,7 +60,7 @@ pub fn json(
             g.period,
             g.closure,
             bits + g.extra_bits,
-            ledger(&g.ledger, true),
+            ledger(&g.ledger, o.corner.is_none()),
             p.core_pct,
             p.battery_pct,
             p.channel_pct,

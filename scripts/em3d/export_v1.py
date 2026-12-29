@@ -15,6 +15,8 @@ REQUIRED_FIELDS = (
     "r_dc_ohm",
     "c_p_f",
     "q_eff",
+    "q_eff_basis",
+    "q_winding",
     "f_srf_hz",
     "delta_t_k",
     "q_thermal_derated",
@@ -27,6 +29,14 @@ PDE_CP_PROVENANCES = (
     "axisymmetric_electrostatic_fem",
     "axisymmetric_spiral_and_2d_overlap_fem",
 )
+Q_EFF_BASES = (
+    "port_with_cp",
+    "port_with_cp_at_25c",
+)
+
+
+def _q_winding(f_hz: float, l_h: float, r_ac_ohm: float) -> float:
+    return (2.0 * math.pi * f_hz * l_h) / max(r_ac_ohm, 1.0e-18)
 
 
 def _srf_self_consistent(
@@ -49,6 +59,7 @@ def _certify_entry(entry: dict[str, object], converged_pde: bool) -> bool:
             "r_dc_ohm",
             "c_p_f",
             "q_eff",
+            "q_winding",
             "f_srf_hz",
             "q_thermal_derated",
         )
@@ -60,8 +71,11 @@ def _certify_entry(entry: dict[str, object], converged_pde: bool) -> bool:
         float(entry["f_srf_hz"]),
     )
     cp_pde_ok = str(entry.get("c_p_provenance", "")) in PDE_CP_PROVENANCES
+    basis_ok = str(entry.get("q_eff_basis", "")) in Q_EFF_BASES
     err_ok = float(entry["solver_err_pct"]) < 3.0 and float(entry["mesh_err_pct"]) < 2.0
-    return bool(converged_pde and finite_pos and srf_ok and cp_pde_ok and err_ok)
+    return bool(
+        converged_pde and finite_pos and srf_ok and cp_pde_ok and basis_ok and err_ok
+    )
 
 
 def build_resonator_export(
@@ -77,15 +91,19 @@ def build_resonator_export(
     for item in coil_opt["top5_verified"]:
         ex = item["exact_pde"]
         mesh_err = float(item.get("mesh_err_pct", coil_mesh_err_pct))
+        l_h = float(ex["l_uh"]) * 1.0e-6
+        r_ac = float(ex["r_total_ohm"])
         entry: dict[str, object] = {
             "domain": "wound_coil_1mhz",
             "id": str(item["id"]),
             "f_hz": 1.0e6,
-            "l_h": float(ex["l_uh"]) * 1.0e-6,
-            "r_ac_ohm": float(ex["r_total_ohm"]),
+            "l_h": l_h,
+            "r_ac_ohm": r_ac,
             "r_dc_ohm": float(ex["r_dc_ohm"]),
             "c_p_f": float(ex["c_par_pf"]) * 1.0e-12,
             "q_eff": float(ex["q_eff"]),
+            "q_eff_basis": "port_with_cp",
+            "q_winding": _q_winding(1.0e6, l_h, r_ac),
             "f_srf_hz": float(ex["srf_mhz"]) * 1.0e6,
             "delta_t_k": max(0.0, float(ex["temp_c"]) - 25.0),
             "q_thermal_derated": float(item["q_at_65c"]),
@@ -106,15 +124,19 @@ def build_resonator_export(
     for item in coil_opt["air_core_fem_verified"]:
         ex = item["exact_pde"]
         mesh_err = float(item.get("mesh_err_pct", coil_mesh_err_pct))
+        l_h = float(ex["l_uh"]) * 1.0e-6
+        r_ac = float(ex["r_total_ohm"])
         entry = {
             "domain": "wound_coil_1mhz",
             "id": str(item["id"]),
             "f_hz": 1.0e6,
-            "l_h": float(ex["l_uh"]) * 1.0e-6,
-            "r_ac_ohm": float(ex["r_total_ohm"]),
+            "l_h": l_h,
+            "r_ac_ohm": r_ac,
             "r_dc_ohm": float(ex["r_dc_ohm"]),
             "c_p_f": float(ex["c_par_pf"]) * 1.0e-12,
             "q_eff": float(ex["q_eff"]),
+            "q_eff_basis": "port_with_cp",
+            "q_winding": _q_winding(1.0e6, l_h, r_ac),
             "f_srf_hz": float(ex["srf_mhz"]) * 1.0e6,
             "delta_t_k": max(0.0, float(ex["temp_c"]) - 25.0),
             "q_thermal_derated": float(item["q_at_65c"]),
@@ -143,17 +165,21 @@ def build_resonator_export(
         f_hz = float(item["design"]["freq_ghz"]) * 1.0e9
         mesh_err = float(item.get("mesh_err_pct", rf_mesh_err_pct))
         rf_opt_mesh_errs.append(mesh_err)
+        l_h = float(ex["l_peec_nh"]) * 1.0e-9
+        r_ac = float(ex["r_peec_ohm"])
         entry = {
             "domain": "glass_interposer_rf",
             "id": str(item["id"]),
             "f_hz": f_hz,
-            "l_h": float(ex["l_peec_nh"]) * 1.0e-9,
+            "l_h": l_h,
             "l_eff_h": float(ex["l_eff_nh"]) * 1.0e-9,
-            "r_ac_ohm": float(ex["r_peec_ohm"]),
+            "r_ac_ohm": r_ac,
             "r_eff_ohm": float(ex["r_eff_ohm"]),
             "r_dc_ohm": float(ex["r_dc_ohm"]),
             "c_p_f": float(ex["c_par_ff"]) * 1.0e-15,
             "q_eff": float(ex["q_factor"]),
+            "q_eff_basis": "port_with_cp",
+            "q_winding": _q_winding(f_hz, l_h, r_ac),
             "f_srf_hz": float(ex["srf_ghz"]) * 1.0e9,
             "delta_t_k": 40.0,
             "q_thermal_derated": float(item["q_at_65c"]),
@@ -174,16 +200,21 @@ def build_resonator_export(
     for item in thermal_opt["top5_verified"]:
         ex = item["exact_pde"]
         cem = item["coupled_em_at_stack_temp"]
+        f_hz = float(cem["f_hz"])
+        l_h = float(cem["l_peec_nh"]) * 1.0e-9
+        r_ac = float(cem["r_peec_ohm"])
         entry = {
             "domain": "thermal_stack",
             "id": str(item["id"]),
-            "f_hz": float(cem["f_hz"]),
-            "l_h": float(cem["l_peec_nh"]) * 1.0e-9,
-            "r_ac_ohm": float(cem["r_peec_ohm"]),
+            "f_hz": f_hz,
+            "l_h": l_h,
+            "r_ac_ohm": r_ac,
             "r_eff_ohm": float(cem["r_eff_ohm"]),
             "r_dc_ohm": float(cem["r_dc_ohm"]),
             "c_p_f": float(cem["c_par_ff"]) * 1.0e-15,
             "q_eff": float(item["fixed_workload_spec"]["q_tank_ref_25c"]),
+            "q_eff_basis": "port_with_cp_at_25c",
+            "q_winding": _q_winding(f_hz, l_h, r_ac),
             "f_srf_hz": float(cem["srf_ghz"]) * 1.0e9,
             "delta_t_k": float(ex["max_dt_k"]),
             "q_thermal_derated": float(cem["q_factor"]),

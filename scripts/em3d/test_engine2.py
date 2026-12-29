@@ -394,6 +394,41 @@ class Engine2PhysicsTests(unittest.TestCase):
         self.assertAlmostEqual(live_th.max_dt_k, th_entry["delta_t_k"], delta=0.05)
         self.assertLess(th_entry["q_thermal_derated"], live_rf.q_factor * 0.985)
 
+    def test_interface_b_q_basis_and_port_admittance_no_double_count(self) -> None:
+        export_path = "/tmp/sim-engine2-3dem/runs/em3d_resonator_v1.json"
+        with open(export_path, encoding="utf-8") as fh:
+            exp = json.load(fh)
+        wound_count = 0
+        for entry in exp["entries"]:
+            f_hz = float(entry["f_hz"])
+            l_h = float(entry["l_h"])
+            r_ac = float(entry["r_ac_ohm"])
+            c_f = float(entry["c_p_f"])
+            q_eff = float(entry["q_eff"])
+            q_wind = float(entry["q_winding"])
+            f_srf = float(entry["f_srf_hz"])
+            q_wind_calc = (2.0 * math.pi * f_hz * l_h) / r_ac
+            self.assertLess(abs(q_wind - q_wind_calc) / q_wind_calc, 1.0e-4)
+            if entry["domain"] == "wound_coil_1mhz":
+                wound_count += 1
+                self.assertEqual(entry["q_eff_basis"], "port_with_cp")
+                w = 2.0 * math.pi * f_hz
+                y_port = 1.0 / complex(r_ac, w * l_h) + complex(0.0, w * c_f)
+                z_port = 1.0 / y_port
+                q_port = z_port.imag / z_port.real
+                self.assertLess(abs(q_port - q_eff) / q_eff, 1.0e-3)
+                self.assertGreater(q_wind, q_eff)
+                self.assertAlmostEqual(
+                    q_eff / q_wind, 1.0 - (f_hz / f_srf) ** 2, delta=1.0e-3
+                )
+            elif entry["domain"] == "glass_interposer_rf":
+                self.assertEqual(entry["q_eff_basis"], "port_with_cp")
+                self.assertGreater(q_wind, q_eff)
+            else:
+                self.assertEqual(entry["q_eff_basis"], "port_with_cp_at_25c")
+                self.assertGreater(q_wind, float(entry["q_thermal_derated"]))
+        self.assertEqual(wound_count, 6)
+
 
 if __name__ == "__main__":
     unittest.main()

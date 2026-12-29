@@ -1,4 +1,4 @@
-//! Exact rational verification and algebraic complexity metrics over all `n^6` bilinear entries.
+//! Exact fail-closed rational verification and algebraic complexity metrics over all `n^6` entries.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +33,10 @@ pub struct TileMetrics {
 
 /// Validate plane dimensions and power-of-two denominators, returning exact reduced dyadic rows for `(U, V, W)`.
 pub fn exact_rows(tile: &Tile) -> Result<[DyadicPlane; 3], String> {
-    let m = tile.n * tile.n;
+    let m = tile
+        .n
+        .checked_mul(tile.n)
+        .ok_or("tile dimension overflow")?;
     let rank = tile.rank();
     let specs = [(&tile.u, m, rank), (&tile.v, m, rank), (&tile.w, rank, m)];
     let mut out: Vec<DyadicPlane> = Vec::with_capacity(3);
@@ -47,7 +50,7 @@ pub fn exact_rows(tile: &Tile) -> Result<[DyadicPlane; 3], String> {
         }
         let shift = d.trailing_zeros();
         let rows = plane
-            .rows()
+            .checked_rows()?
             .into_iter()
             .map(|row| {
                 row.into_iter()
@@ -60,47 +63,90 @@ pub fn exact_rows(tile: &Tile) -> Result<[DyadicPlane; 3], String> {
     Ok(out.try_into().expect("three planes"))
 }
 
-/// Compute all `n^2` residual blocks (each of length `n^4`, total `n^6` bilinear entries).
+/// Compute all `n^2` residual blocks (each of length `n^4`, total `n^6` bilinear entries) fail-closed.
 pub fn residual_blocks(tile: &Tile) -> Result<Vec<Vec<Dyadic>>, String> {
     let [u, v, w] = exact_rows(tile)?;
     let n = tile.n;
     let m = n * n;
-    let products: Vec<Vec<(usize, Dyadic)>> = u
-        .iter()
-        .zip(&v)
-        .map(|(left, right)| {
-            let mut prod = Vec::with_capacity(left.len() * right.len());
-            for (&i, &x) in left {
-                for (&j, &y) in right {
-                    prod.push((i * m + j, x * y));
-                }
+    let mut products: Vec<Vec<(usize, Dyadic)>> = Vec::with_capacity(u.len());
+    for (left, right) in u.iter().zip(&v) {
+        let mut prod = Vec::with_capacity(left.len() * right.len());
+        for (&i, &x) in left {
+            for (&j, &y) in right {
+                prod.push((i * m + j, x.checked_mul(y)?));
             }
-            prod
-        })
-        .collect();
+        }
+        products.push(prod);
+    }
 
     let mut blocks = Vec::with_capacity(m);
     for (out, weights) in w.iter().enumerate() {
         let mut actual = vec![Dyadic::ZERO; m * m];
         for (&r, &scale) in weights {
             for &(index, value) in &products[r] {
-                actual[index] = actual[index] + (scale * value);
+                let term = scale.checked_mul(value)?;
+                actual[index] = actual[index].checked_add(term)?;
             }
         }
         let p = out / n;
         let q = out % n;
         for j in 0..n {
             let idx = (p * n + j) * m + j * n + q;
-            actual[idx] = actual[idx] - Dyadic::ONE;
+            actual[idx] = actual[idx].checked_sub(Dyadic::ONE)?;
         }
         blocks.push(actual);
     }
     Ok(blocks)
 }
 
+fn prove_fast_i128(
+    n: usize,
+    m: usize,
+    total_shift: u32,
+    raw_u: &[BTreeMap<usize, i128>],
+    raw_v: &[BTreeMap<usize, i128>],
+    raw_w: &[BTreeMap<usize, i128>],
+) -> Option<Dyadic> {
+    let unit = 1i128.checked_shl(total_shift)?;
+    let mut products: Vec<Vec<(usize, i128)>> = Vec::with_capacity(raw_u.len());
+    for (left, right) in raw_u.iter().zip(raw_v) {
+        let mut prod = Vec::with_capacity(left.len() * right.len());
+        for (&i, &x) in left {
+            for (&j, &y) in right {
+                prod.push((i * m + j, x.checked_mul(y)?));
+            }
+        }
+        products.push(prod);
+    }
+    let mut actual = vec![0i128; m * m];
+    let mut max_raw: u128 = 0;
+    for (out, weights) in raw_w.iter().enumerate() {
+        actual.fill(0);
+        for (&r, &scale) in weights {
+            for &(index, value) in &products[r] {
+                let term = scale.checked_mul(value)?;
+                actual[index] = actual[index].checked_add(term)?;
+            }
+        }
+        let p = out / n;
+        let q = out % n;
+        for j in 0..n {
+            let idx = (p * n + j) * m + j * n + q;
+            actual[idx] = actual[idx].checked_sub(unit)?;
+        }
+        for &val in &actual {
+            max_raw = max_raw.max(val.unsigned_abs());
+        }
+    }
+    Some(Dyadic::new(I256::from_u128(max_raw), total_shift))
+}
+
 /// Prove exact bilinear equivalence over all `n^6` entries, returning `(entries_checked, max_abs_residual)`.
 pub fn prove(tile: &Tile) -> Result<(usize, Dyadic), String> {
-    let m = tile.n * tile.n;
+    let m = tile
+        .n
+        .checked_mul(tile.n)
+        .ok_or("tile dimension overflow")?;
     let rank = tile.rank();
     for (plane, inputs, outputs) in [(&tile.u, m, rank), (&tile.v, m, rank), (&tile.w, rank, m)] {
         let d = plane.denominator;
@@ -115,11 +161,14 @@ pub fn prove(tile: &Tile) -> Result<(usize, Dyadic), String> {
     let su = tile.u.denominator.trailing_zeros();
     let sv = tile.v.denominator.trailing_zeros();
     let sw = tile.w.denominator.trailing_zeros();
-    let total_shift = su + sv + sw;
+    let total_shift = su
+        .checked_add(sv)
+        .and_then(|s| s.checked_add(sw))
+        .ok_or("denominator shift overflow")?;
 
-    let raw_u = tile.u.rows();
-    let raw_v = tile.v.rows();
-    let raw_w = tile.w.rows();
+    let raw_u = tile.u.checked_rows()?;
+    let raw_v = tile.v.checked_rows()?;
+    let raw_w = tile.w.checked_rows()?;
 
     let max_coeff = raw_u
         .iter()
@@ -130,50 +179,25 @@ pub fn prove(tile: &Tile) -> Result<(usize, Dyadic), String> {
         .max()
         .unwrap_or(0);
 
-    let n = tile.n;
-    let checked = m * m * m;
+    let checked = m
+        .checked_mul(m)
+        .and_then(|v| v.checked_mul(m))
+        .ok_or("n^6 entry count overflow")?;
 
-    if total_shift <= 32 && max_coeff <= (1u128 << 20) {
-        let products: Vec<Vec<(usize, i128)>> = raw_u
-            .iter()
-            .zip(&raw_v)
-            .map(|(left, right)| {
-                let mut prod = Vec::with_capacity(left.len() * right.len());
-                for (&i, &x) in left {
-                    for (&j, &y) in right {
-                        prod.push((i * m + j, x * y));
-                    }
-                }
-                prod
-            })
-            .collect();
-        let unit = 1i128 << total_shift;
-        let mut actual = vec![0i128; m * m];
-        let mut max_raw: u128 = 0;
-        for (out, weights) in raw_w.iter().enumerate() {
-            actual.fill(0);
-            for (&r, &scale) in weights {
-                for &(index, value) in &products[r] {
-                    actual[index] += scale * value;
-                }
-            }
-            let p = out / n;
-            let q = out % n;
-            for j in 0..n {
-                actual[(p * n + j) * m + j * n + q] -= unit;
-            }
-            for &val in &actual {
-                max_raw = max_raw.max(val.unsigned_abs());
-            }
-        }
-        return Ok((checked, Dyadic::new(I256::from_u128(max_raw), total_shift)));
+    if total_shift <= 32
+        && max_coeff <= (1u128 << 20)
+        && let Some(largest) = prove_fast_i128(tile.n, m, total_shift, &raw_u, &raw_v, &raw_w)
+    {
+        return Ok((checked, largest));
     }
 
     let blocks = residual_blocks(tile)?;
     let mut largest = Dyadic::ZERO;
     for block in &blocks {
         for &val in block {
-            let a = val.abs();
+            let a = val
+                .checked_abs()
+                .ok_or("exact dyadic residual magnitude overflow")?;
             if a > largest {
                 largest = a;
             }
@@ -190,43 +214,57 @@ pub fn metrics(tile: &Tile) -> Result<TileMetrics, String> {
     for plane in [&u, &v, &w] {
         for row in plane {
             for &val in row.values() {
-                max_num_bits = max_num_bits.max(val.numerator().abs().bit_length());
-                max_den = max_den.max(val.denominator_u128());
+                let abs_num = val
+                    .numerator()
+                    .checked_abs()
+                    .ok_or("numerator magnitude overflow")?;
+                max_num_bits = max_num_bits.max(abs_num.bit_length());
+                let den = val
+                    .checked_denominator_u128()
+                    .ok_or("denominator exceeds u128")?;
+                max_den = max_den.max(den);
             }
         }
     }
 
-    let plane_sq = |plane: &DyadicPlane| -> Dyadic {
+    let plane_sq = |plane: &DyadicPlane| -> Result<Dyadic, String> {
         let mut acc = Dyadic::ZERO;
         for row in plane {
             for &x in row.values() {
-                acc = acc + (x * x);
+                acc = acc.checked_add(x.checked_mul(x)?)?;
             }
         }
-        acc
+        Ok(acc)
     };
-    let squares = plane_sq(&u) * plane_sq(&v) * plane_sq(&w);
+    let squares = plane_sq(&u)?
+        .checked_mul(plane_sq(&v)?)?
+        .checked_mul(plane_sq(&w)?)?;
 
-    let weights: Vec<Dyadic> = u
-        .iter()
-        .zip(&v)
-        .map(|(a, b)| {
-            let sa = a.values().fold(Dyadic::ZERO, |acc, &x| acc + x.abs());
-            let sb = b.values().fold(Dyadic::ZERO, |acc, &x| acc + x.abs());
-            sa * sb
-        })
-        .collect();
+    let mut weights = Vec::with_capacity(u.len());
+    for (a, b) in u.iter().zip(&v) {
+        let mut sa = Dyadic::ZERO;
+        for &x in a.values() {
+            let ax = x.checked_abs().ok_or("u coefficient magnitude overflow")?;
+            sa = sa.checked_add(ax)?;
+        }
+        let mut sb = Dyadic::ZERO;
+        for &x in b.values() {
+            let ax = x.checked_abs().ok_or("v coefficient magnitude overflow")?;
+            sb = sb.checked_add(ax)?;
+        }
+        weights.push(sa.checked_mul(sb)?);
+    }
 
     let mut amplification = Dyadic::ZERO;
     let mut max_abs_w = Dyadic::ZERO;
     for row in &w {
         let mut row_amp = Dyadic::ZERO;
         for (&r, &x) in row {
-            let ax = x.abs();
+            let ax = x.checked_abs().ok_or("w coefficient magnitude overflow")?;
             if ax > max_abs_w {
                 max_abs_w = ax;
             }
-            row_amp = row_amp + (ax * weights[r]);
+            row_amp = row_amp.checked_add(ax.checked_mul(weights[r])?)?;
         }
         if row_amp > amplification {
             amplification = row_amp;

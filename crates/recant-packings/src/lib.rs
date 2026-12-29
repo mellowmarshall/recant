@@ -24,11 +24,15 @@ pub use constructions::{bilinear, polynomial, power, schoolbook, strassen, winog
 pub use csv_export::write_csv;
 pub use dyadic::{Dyadic, I256};
 pub use energy::{CNOT_AJ, EnergyEntry, FirstWinBits, PriceBasis, REPORT_BITS, crossover};
-pub use fixed::{FixedBench, Layout, evaluate, execute, extremes, fixed_bench, layout};
+pub use fixed::{
+    FixedBench, Layout, checked_bounds, checked_layout, evaluate, execute, extremes, fixed_bench,
+    layout,
+};
 pub use linear::{Linear, SparseRow, Tap, Tile, compose, synthesize};
 pub use photonic::{
-    Complex64, MziMetrics, Receiver, SimulationRun, analytical_l1_noise_factor, detect, field,
-    noise_metrics, quantize, samples, simulate,
+    Complex64, MAX_TRIALS, MziMetrics, Receiver, SampleTriple, SimulationRun,
+    analytical_l1_noise_factor, detect, field, noise_metrics, quantize, samples, simulate,
+    validate_trials,
 };
 pub use prng::PyRandom;
 pub use proof::{TileMetrics, exact_rows, metrics, prove, residual_blocks};

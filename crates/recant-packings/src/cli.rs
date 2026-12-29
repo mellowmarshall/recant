@@ -3,7 +3,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use crate::photonic::Receiver;
+use crate::photonic::{MAX_TRIALS, Receiver};
 use crate::report::{build_report, to_json_pretty, write_csv};
 
 const USAGE: &str = "\
@@ -84,11 +84,16 @@ where
             }
             "--trials" => {
                 let v = next_val(&mut i, "--trials")?;
-                let t: i64 = v
+                let t: i128 = v
                     .parse()
                     .map_err(|_| format!("invalid --trials {v:?}; expected positive integer"))?;
                 if t < 1 {
                     return Err("trials must be positive".to_string());
+                }
+                if t > MAX_TRIALS as i128 {
+                    return Err(format!(
+                        "trials {t} exceeds maximum supported value {MAX_TRIALS}"
+                    ));
                 }
                 args.trials = t as usize;
             }

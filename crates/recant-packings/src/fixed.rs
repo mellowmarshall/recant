@@ -23,42 +23,106 @@ pub fn signed_bits(x: I256) -> usize {
     x.signed_bits()
 }
 
+/// Propagate exact integer interval bounds through an expanded linear plane `(wires, outputs)`,
+/// failing closed on `I256` overflow.
+pub fn checked_bounds(
+    forms: &(Vec<SparseRow>, Vec<SparseRow>),
+    inputs: &[(I256, I256)],
+) -> Result<(Vec<(I256, I256)>, usize), String> {
+    let interval = |row: &SparseRow| -> Result<(I256, I256), String> {
+        let mut lo = I256::ZERO;
+        let mut hi = I256::ZERO;
+        for (&index, &scale) in row {
+            let (a, b) = inputs[index];
+            let s = I256::from_i128(scale);
+            let (t_lo, t_hi) = if scale > 0 {
+                (
+                    s.checked_mul(a).ok_or("interval bound mul overflow")?,
+                    s.checked_mul(b).ok_or("interval bound mul overflow")?,
+                )
+            } else {
+                (
+                    s.checked_mul(b).ok_or("interval bound mul overflow")?,
+                    s.checked_mul(a).ok_or("interval bound mul overflow")?,
+                )
+            };
+            lo = lo.checked_add(t_lo).ok_or("interval bound add overflow")?;
+            hi = hi.checked_add(t_hi).ok_or("interval bound add overflow")?;
+        }
+        Ok((lo, hi))
+    };
+
+    let (temporary, result) = forms;
+    let mut width = 1usize;
+    for row in temporary {
+        let (lo, hi) = interval(row)?;
+        width = width.max(signed_bits(lo)).max(signed_bits(hi));
+    }
+    let mut outputs = Vec::with_capacity(result.len());
+    for row in result {
+        let pair = interval(row)?;
+        width = width.max(signed_bits(pair.0)).max(signed_bits(pair.1));
+        outputs.push(pair);
+    }
+    Ok((outputs, width))
+}
+
 /// Propagate exact integer interval bounds through an expanded linear plane `(wires, outputs)`.
 #[must_use]
 pub fn bounds(
     forms: &(Vec<SparseRow>, Vec<SparseRow>),
     inputs: &[(I256, I256)],
 ) -> (Vec<(I256, I256)>, usize) {
-    let interval = |row: &SparseRow| -> (I256, I256) {
-        let mut lo = I256::ZERO;
-        let mut hi = I256::ZERO;
-        for (&index, &scale) in row {
-            let (a, b) = inputs[index];
-            let s = I256::from_i128(scale);
-            if scale > 0 {
-                lo = lo + (s * a);
-                hi = hi + (s * b);
-            } else {
-                lo = lo + (s * b);
-                hi = hi + (s * a);
-            }
-        }
-        (lo, hi)
-    };
+    checked_bounds(forms, inputs).expect("interval bounds fit in I256")
+}
 
-    let (temporary, result) = forms;
-    let mut width = 1usize;
-    for row in temporary {
-        let (lo, hi) = interval(row);
-        width = width.max(signed_bits(lo)).max(signed_bits(hi));
+/// Compute exact overflow-free uniform widths `(left, right, accumulator)` fail-closed.
+pub fn checked_layout(
+    tile: &Tile,
+    bits: usize,
+    forms: Option<&[(Vec<SparseRow>, Vec<SparseRow>); 3]>,
+) -> Result<Layout, String> {
+    if bits == 0 || bits >= 256 {
+        return Err(format!("invalid input width {bits}"));
     }
-    let mut outputs = Vec::with_capacity(result.len());
-    for row in result {
-        let pair = interval(row);
-        width = width.max(signed_bits(pair.0)).max(signed_bits(pair.1));
-        outputs.push(pair);
+    let owned;
+    let expanded = match forms {
+        Some(f) => f,
+        None => {
+            owned = [
+                tile.u.checked_expanded()?,
+                tile.v.checked_expanded()?,
+                tile.w.checked_expanded()?,
+            ];
+            &owned
+        }
+    };
+    let half = I256::checked_pow2((bits - 1) as u32).ok_or("input width exceeds I256")?;
+    let low = half.checked_neg().ok_or("input bound neg overflow")?;
+    let high = half
+        .checked_sub(I256::ONE)
+        .ok_or("input bound sub overflow")?;
+    let inputs = vec![(low, high); tile.n * tile.n];
+
+    let (a, left) = checked_bounds(&expanded[0], &inputs)?;
+    let (b, right) = checked_bounds(&expanded[1], &inputs)?;
+
+    let mut products = Vec::with_capacity(a.len());
+    for (&(al, ah), &(bl, bh)) in a.iter().zip(&b) {
+        let c0 = al.checked_mul(bl).ok_or("product bound overflow")?;
+        let c1 = al.checked_mul(bh).ok_or("product bound overflow")?;
+        let c2 = ah.checked_mul(bl).ok_or("product bound overflow")?;
+        let c3 = ah.checked_mul(bh).ok_or("product bound overflow")?;
+        let p_min = c0.min(c1).min(c2).min(c3);
+        let p_max = c0.max(c1).max(c2).max(c3);
+        products.push((p_min, p_max));
     }
-    (outputs, width)
+    let (_, acc) = checked_bounds(&expanded[2], &products)?;
+    Ok(Layout {
+        left,
+        right,
+        accumulator: acc,
+    })
 }
 
 /// Compute exact overflow-free uniform widths `(left, right, accumulator)` for `bits`-bit signed inputs.
@@ -68,38 +132,7 @@ pub fn layout(
     bits: usize,
     forms: Option<&[(Vec<SparseRow>, Vec<SparseRow>); 3]>,
 ) -> Layout {
-    let owned;
-    let expanded = match forms {
-        Some(f) => f,
-        None => {
-            owned = [tile.u.expanded(), tile.v.expanded(), tile.w.expanded()];
-            &owned
-        }
-    };
-    let half = I256::pow2((bits - 1) as u32);
-    let low = -half;
-    let high = half - I256::ONE;
-    let inputs = vec![(low, high); tile.n * tile.n];
-
-    let (a, left) = bounds(&expanded[0], &inputs);
-    let (b, right) = bounds(&expanded[1], &inputs);
-
-    let mut products = Vec::with_capacity(a.len());
-    for (&(al, ah), &(bl, bh)) in a.iter().zip(&b) {
-        let c0 = al * bl;
-        let c1 = al * bh;
-        let c2 = ah * bl;
-        let c3 = ah * bh;
-        let p_min = c0.min(c1).min(c2).min(c3);
-        let p_max = c0.max(c1).max(c2).max(c3);
-        products.push((p_min, p_max));
-    }
-    let (_, acc) = bounds(&expanded[2], &products);
-    Layout {
-        left,
-        right,
-        accumulator: acc,
-    }
+    checked_layout(tile, bits, forms).expect("layout bounds fit in I256")
 }
 
 /// Wrap `x` into a signed `width`-bit two's-complement integer (`1 <= width <= 128`).
@@ -242,15 +275,22 @@ pub fn fixed_bench(
     if cases.len() != targets.len() {
         return Err("fixed_bench cases and targets length mismatch".to_string());
     }
-    let widths = layout(tile, bits, None);
+    let widths = checked_layout(tile, bits, None)?;
     let narrow = Layout {
         left: bits,
         right: bits,
         accumulator: bits * 2,
     };
-    let denominator: u128 = tile.planes().iter().map(|p| p.denominator).product();
+    let denominator: u128 = tile.planes().iter().try_fold(1u128, |acc, p| {
+        let d = p.denominator;
+        if d == 0 || (d & (d - 1)) != 0 {
+            return Err("expected a positive power of two".to_string());
+        }
+        acc.checked_mul(d)
+            .ok_or_else(|| "denominator product overflow".to_string())
+    })?;
     let shift = denominator.trailing_zeros() as usize;
-    let denom_i128 = denominator as i128;
+    let denom_i128 = i128::try_from(denominator).map_err(|_| "denominator exceeds i128")?;
 
     let mut peak = 0u128;
     let mut failures = 0usize;

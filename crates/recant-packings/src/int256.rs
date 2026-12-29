@@ -1,9 +1,7 @@
-//! Exact 256-bit two's-complement signed integer arithmetic for exact dyadic proofs
-//! and overflow-free 64-bit fixed-point interval bounds.
+//! Exact fail-closed 256-bit two's-complement signed integer arithmetic.
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::ops::{Add, Mul, Neg, Shl, Sub};
 
 /// Exact 256-bit two's-complement signed integer stored in little-endian `u64` limbs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -14,6 +12,10 @@ impl I256 {
     pub const ZERO: Self = Self([0, 0, 0, 0]);
     /// Multiplicative identity `1`.
     pub const ONE: Self = Self([1, 0, 0, 0]);
+    /// Minimum representable signed value `-2^255`.
+    pub const MIN: Self = Self([0, 0, 0, 1u64 << 63]);
+    /// Maximum representable signed value `2^255 - 1`.
+    pub const MAX: Self = Self([u64::MAX, u64::MAX, u64::MAX, u64::MAX >> 1]);
 
     /// Construct from a signed 128-bit integer with sign extension.
     #[must_use]
@@ -29,13 +31,21 @@ impl I256 {
         Self([v as u64, (v >> 64) as u64, 0, 0])
     }
 
+    /// Checked `1 << shift`, returning `None` if `shift >= 255`.
+    #[must_use]
+    pub fn checked_pow2(shift: u32) -> Option<Self> {
+        if shift >= 255 {
+            return None;
+        }
+        let mut limbs = [0u64; 4];
+        limbs[(shift / 64) as usize] = 1u64 << (shift % 64);
+        Some(Self(limbs))
+    }
+
     /// Construct `1 << shift` for `shift < 255`.
     #[must_use]
     pub fn pow2(shift: u32) -> Self {
-        assert!(shift < 255, "I256::pow2 shift {shift} exceeds 254");
-        let mut limbs = [0u64; 4];
-        limbs[(shift / 64) as usize] = 1u64 << (shift % 64);
-        Self(limbs)
+        Self::checked_pow2(shift).expect("I256::pow2 shift must be < 255")
     }
 
     /// True if equal to zero.
@@ -56,38 +66,180 @@ impl I256 {
         Self([!self.0[0], !self.0[1], !self.0[2], !self.0[3]])
     }
 
-    /// Magnitude as a non-negative `I256`.
-    #[must_use]
-    pub fn abs(self) -> Self {
-        if self.is_negative() { -self } else { self }
+    fn wrapping_neg(self) -> Self {
+        let mut out = [!self.0[0], !self.0[1], !self.0[2], !self.0[3]];
+        let mut carry = 1u64;
+        for limb in &mut out {
+            let (sum, overflow) = limb.overflowing_add(carry);
+            *limb = sum;
+            carry = u64::from(overflow);
+        }
+        Self(out)
     }
 
-    /// Logical right shift for non-negative values (`shift < 256`).
+    /// Unsigned 256-bit magnitude limbs (exact even for `I256::MIN`).
     #[must_use]
-    pub fn shr_unsigned(self, shift: u32) -> Self {
-        if shift == 0 {
-            return self;
+    pub(crate) fn unsigned_abs_limbs(self) -> [u64; 4] {
+        if self.is_negative() {
+            self.wrapping_neg().0
+        } else {
+            self.0
+        }
+    }
+
+    /// Checked negation, returning `None` on `I256::MIN`.
+    #[must_use]
+    pub fn checked_neg(self) -> Option<Self> {
+        if self == Self::MIN {
+            None
+        } else {
+            Some(self.wrapping_neg())
+        }
+    }
+
+    /// Checked absolute value, returning `None` on `I256::MIN`.
+    #[must_use]
+    pub fn checked_abs(self) -> Option<Self> {
+        if self.is_negative() {
+            self.checked_neg()
+        } else {
+            Some(self)
+        }
+    }
+
+    /// Checked signed addition, returning `None` on overflow.
+    #[must_use]
+    pub fn checked_add(self, rhs: Self) -> Option<Self> {
+        let mut out = [0u64; 4];
+        let mut carry = 0u128;
+        for i in 0..4 {
+            let sum = u128::from(self.0[i]) + u128::from(rhs.0[i]) + carry;
+            out[i] = sum as u64;
+            carry = sum >> 64;
+        }
+        let res = Self(out);
+        if self.is_negative() == rhs.is_negative() && res.is_negative() != self.is_negative() {
+            None
+        } else {
+            Some(res)
+        }
+    }
+
+    /// Checked signed subtraction, returning `None` on overflow.
+    #[must_use]
+    pub fn checked_sub(self, rhs: Self) -> Option<Self> {
+        let mut out = [0u64; 4];
+        let mut borrow = 0u64;
+        for i in 0..4 {
+            let (d1, b1) = self.0[i].overflowing_sub(rhs.0[i]);
+            let (d2, b2) = d1.overflowing_sub(borrow);
+            out[i] = d2;
+            borrow = u64::from(b1 || b2);
+        }
+        let res = Self(out);
+        if self.is_negative() != rhs.is_negative() && res.is_negative() != self.is_negative() {
+            None
+        } else {
+            Some(res)
+        }
+    }
+
+    /// Checked signed multiplication, returning `None` if the exact product exceeds `[MIN, MAX]`.
+    #[must_use]
+    pub fn checked_mul(self, rhs: Self) -> Option<Self> {
+        if self.is_zero() || rhs.is_zero() {
+            return Some(Self::ZERO);
+        }
+        let neg = self.is_negative() ^ rhs.is_negative();
+        let a = self.unsigned_abs_limbs();
+        let b = rhs.unsigned_abs_limbs();
+        let mut prod = [0u64; 8];
+        for i in 0..4 {
+            let mut carry = 0u128;
+            for j in 0..4 {
+                let p = u128::from(a[i]) * u128::from(b[j]) + u128::from(prod[i + j]) + carry;
+                prod[i + j] = p as u64;
+                carry = p >> 64;
+            }
+            prod[i + 4] = carry as u64;
+        }
+        if (prod[4] | prod[5] | prod[6] | prod[7]) != 0 {
+            return None;
+        }
+        let lo = [prod[0], prod[1], prod[2], prod[3]];
+        if neg {
+            if lo == Self::MIN.0 {
+                Some(Self::MIN)
+            } else if (lo[3] >> 63) != 0 {
+                None
+            } else {
+                Some(Self(lo).wrapping_neg())
+            }
+        } else if (lo[3] >> 63) != 0 {
+            None
+        } else {
+            Some(Self(lo))
+        }
+    }
+
+    /// Checked signed left shift (`self * 2^shift`), returning `None` on overflow.
+    #[must_use]
+    pub fn checked_shl(self, shift: u32) -> Option<Self> {
+        if self.is_zero() || shift == 0 {
+            return Some(self);
         }
         if shift >= 256 {
-            return Self::ZERO;
+            return None;
+        }
+        let mag = self.unsigned_abs_limbs();
+        let bits = limbs_bit_length(mag);
+        let shifted_bits = bits + shift as usize;
+        if self.is_negative() {
+            if shifted_bits > 256 {
+                return None;
+            }
+            let shifted = shl_limbs(mag, shift);
+            if shifted == Self::MIN.0 {
+                return Some(Self::MIN);
+            }
+            if (shifted[3] >> 63) != 0 {
+                return None;
+            }
+            Some(Self(shifted).wrapping_neg())
+        } else {
+            if shifted_bits > 255 {
+                return None;
+            }
+            Some(Self(shl_limbs(mag, shift)))
+        }
+    }
+
+    /// Logical right shift on unsigned magnitude limbs (`shift < 256`).
+    #[must_use]
+    pub(crate) fn shr_limbs(limbs: [u64; 4], shift: u32) -> [u64; 4] {
+        if shift == 0 {
+            return limbs;
+        }
+        if shift >= 256 {
+            return [0; 4];
         }
         let word = (shift / 64) as usize;
         let bits = shift % 64;
         let mut out = [0u64; 4];
         for i in 0..(4 - word) {
-            let mut v = self.0[i + word] >> bits;
+            let mut v = limbs[i + word] >> bits;
             if bits > 0 && i + word + 1 < 4 {
-                v |= self.0[i + word + 1] << (64 - bits);
+                v |= limbs[i + word + 1] << (64 - bits);
             }
             out[i] = v;
         }
-        Self(out)
+        out
     }
 
     /// Count of trailing zero bits in the magnitude (`256` if zero).
     #[must_use]
     pub fn trailing_zeros(self) -> u32 {
-        let a = self.abs().0;
+        let a = self.unsigned_abs_limbs();
         for (idx, &limb) in a.iter().enumerate() {
             if limb != 0 {
                 return (idx as u32) * 64 + limb.trailing_zeros();
@@ -99,13 +251,7 @@ impl I256 {
     /// Bit length of a non-negative integer (`0` for zero, matching Python `int.bit_length()`).
     #[must_use]
     pub fn bit_length(self) -> usize {
-        for idx in (0..4).rev() {
-            let limb = self.0[idx];
-            if limb != 0 {
-                return idx * 64 + (64 - limb.leading_zeros() as usize);
-            }
-        }
-        0
+        limbs_bit_length(self.0)
     }
 
     /// Minimum two's-complement bit width needed to represent `self`.
@@ -123,7 +269,7 @@ impl I256 {
     #[must_use]
     pub fn to_f64(self) -> f64 {
         let neg = self.is_negative();
-        let a = self.abs().0;
+        let a = self.unsigned_abs_limbs();
         let mut val = 0.0f64;
         for &limb in a.iter().rev() {
             val = val * 18_446_744_073_709_551_616.0 + (limb as f64);
@@ -165,86 +311,52 @@ impl I256 {
     }
 }
 
-impl Neg for I256 {
-    type Output = Self;
-
-    fn neg(self) -> Self {
-        let mut out = [!self.0[0], !self.0[1], !self.0[2], !self.0[3]];
-        let mut carry = 1u64;
-        for limb in &mut out {
-            let (sum, overflow) = limb.overflowing_add(carry);
-            *limb = sum;
-            carry = u64::from(overflow);
+pub(crate) fn limbs_bit_length(limbs: [u64; 4]) -> usize {
+    for idx in (0..4).rev() {
+        let limb = limbs[idx];
+        if limb != 0 {
+            return idx * 64 + (64 - limb.leading_zeros() as usize);
         }
-        Self(out)
     }
+    0
 }
 
-impl Add for I256 {
-    type Output = Self;
-
-    fn add(self, rhs: Self) -> Self {
-        let mut out = [0u64; 4];
-        let mut carry = 0u128;
-        for i in 0..4 {
-            let sum = u128::from(self.0[i]) + u128::from(rhs.0[i]) + carry;
-            out[i] = sum as u64;
-            carry = sum >> 64;
-        }
-        Self(out)
+pub(crate) fn shl_limbs(limbs: [u64; 4], shift: u32) -> [u64; 4] {
+    if shift == 0 {
+        return limbs;
     }
+    if shift >= 256 {
+        return [0; 4];
+    }
+    let word = (shift / 64) as usize;
+    let bits = shift % 64;
+    let mut out = [0u64; 4];
+    for i in (word..4).rev() {
+        let mut v = limbs[i - word] << bits;
+        if bits > 0 && i > word {
+            v |= limbs[i - word - 1] >> (64 - bits);
+        }
+        out[i] = v;
+    }
+    out
 }
 
-impl Sub for I256 {
-    type Output = Self;
-
-    fn sub(self, rhs: Self) -> Self {
-        self + (-rhs)
+pub(crate) fn from_signed_limbs(limbs: [u64; 4], neg: bool) -> Option<I256> {
+    if limbs == [0; 4] {
+        return Some(I256::ZERO);
     }
-}
-
-impl Mul for I256 {
-    type Output = Self;
-
-    fn mul(self, rhs: Self) -> Self {
-        let neg = self.is_negative() ^ rhs.is_negative();
-        let a = self.abs().0;
-        let b = rhs.abs().0;
-        let mut out = [0u64; 4];
-        for i in 0..4 {
-            let mut carry = 0u128;
-            for j in 0..(4 - i) {
-                let prod = u128::from(a[i]) * u128::from(b[j]) + u128::from(out[i + j]) + carry;
-                out[i + j] = prod as u64;
-                carry = prod >> 64;
-            }
+    if neg {
+        if limbs == I256::MIN.0 {
+            Some(I256::MIN)
+        } else if (limbs[3] >> 63) != 0 {
+            None
+        } else {
+            Some(I256(limbs).wrapping_neg())
         }
-        let mag = Self(out);
-        if neg && !mag.is_zero() { -mag } else { mag }
-    }
-}
-
-impl Shl<u32> for I256 {
-    type Output = Self;
-
-    fn shl(self, shift: u32) -> Self {
-        if shift == 0 {
-            return self;
-        }
-        if shift >= 256 {
-            return Self::ZERO;
-        }
-        let word = (shift / 64) as usize;
-        let bits = shift % 64;
-        let mut out = [0u64; 4];
-        for i in (word..4).rev() {
-            let mut v = self.0[i - word] << bits;
-            if bits > 0 && i > word {
-                v |= self.0[i - word - 1] >> (64 - bits);
-            }
-            out[i] = v;
-        }
-        Self(out)
+    } else if (limbs[3] >> 63) != 0 {
+        None
+    } else {
+        Some(I256(limbs))
     }
 }
 
@@ -275,7 +387,7 @@ impl PartialOrd for I256 {
 impl fmt::Display for I256 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_negative() {
-            write!(f, "-{}", Self::fmt_magnitude((-*self).0))
+            write!(f, "-{}", Self::fmt_magnitude(self.unsigned_abs_limbs()))
         } else {
             write!(f, "{}", Self::fmt_magnitude(self.0))
         }

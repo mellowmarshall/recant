@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::dyadic::format_reduced_fraction;
-use crate::fixed::{FixedBench, layout};
+use crate::fixed::{FixedBench, checked_layout};
 use crate::linear::Tile;
 use crate::reversible::{GateCounts, WorkspaceCounts, copy_profile, gate_counts, workspace};
 
@@ -56,7 +56,7 @@ pub fn price_basis() -> PriceBasis {
             .to_string(),
         widths: "First strict win in the integer sweep from 8 through 64 input bits. Both gate types must fall for a strict win independent of their relative price. Null means no win in this range. Gate counts are derived from the same schedule and checked against full replay at 8 and 16 bits."
             .to_string(),
-        width_scaled_mac: "word_add_width_scaled_pj prices guarded left x right multipliers and guarded word additions at equal-gate CNOT_AJ (in pJ), alongside flat_mac_word_add_pj (unscaled b x b proxy) and width_scaled_mac_equivalent = rank * (left_bits * right_bits) / b^2."
+        width_scaled_mac: "word_add_width_scaled_pj prices guarded left x right multipliers and guarded word additions at equal-gate CNOT_AJ (in pJ), alongside flat_mac_word_add_pj (unscaled b x b proxy) and width_scaled_mac_equivalent = rank * (left_bits * right_bits) / b^2. Both additive pJ proxies include forward and reverse multiplier/adder gates and exclude copy CNOTs (unlike cnot_fJ and equal_gate_fJ, which include copies and reversal)."
             .to_string(),
     }
 }
@@ -180,13 +180,17 @@ pub fn sweep(
         copy_profile(&tile.v),
         copy_profile(&tile.w),
     ];
-    let forms = [tile.u.expanded(), tile.v.expanded(), tile.w.expanded()];
+    let forms = [
+        tile.u.checked_expanded()?,
+        tile.v.checked_expanded()?,
+        tile.w.checked_expanded()?,
+    ];
     let rank_u64 = tile.rank() as u64;
     let word_adds_u64: u64 = tile.planes().iter().map(|p| p.gates.len() as u64).sum();
     let mut costs = BTreeMap::new();
 
     for bits in SWEEP_MIN_BITS..=SWEEP_MAX_BITS {
-        let widths = layout(tile, bits, Some(&forms));
+        let widths = checked_layout(tile, bits, Some(&forms))?;
         let gates = gate_counts(tile, bits, widths, &profiles);
         let ws = workspace(tile, bits, widths);
         if let Some(f) = fixed.get(&bits)

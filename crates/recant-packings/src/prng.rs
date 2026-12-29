@@ -11,10 +11,10 @@ pub struct PyRandom {
 }
 
 impl PyRandom {
-    /// Seed MT19937 using Python's exact `init_by_array` expansion of an integer `seed`.
+    /// Seed MT19937 using Python's exact `init_by_array` expansion of an arbitrary `u128` integer.
     #[must_use]
-    pub fn new(seed: u64) -> Self {
-        let mut key = Vec::with_capacity(2);
+    pub fn from_u128(seed: u128) -> Self {
+        let mut key = Vec::with_capacity(4);
         if seed == 0 {
             key.push(0u32);
         } else {
@@ -29,6 +29,12 @@ impl PyRandom {
             index: 624,
             gauss_next: None,
         }
+    }
+
+    /// Seed MT19937 using Python's exact `init_by_array` expansion of a `u64` integer.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self::from_u128(u128::from(seed))
     }
 
     fn next_u32(&mut self) -> u32 {

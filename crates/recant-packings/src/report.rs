@@ -11,6 +11,7 @@ use crate::energy::{
 use crate::fixed::{FixedBench, fixed_bench};
 use crate::photonic::{
     MziMetrics, Receiver, SimulationRun, noise_metrics, quantize, samples, simulate,
+    validate_trials,
 };
 use crate::proof::{TileMetrics, metrics, prove};
 use crate::rank48::{FACTORS, PLINOPT_DATA};
@@ -89,19 +90,17 @@ pub fn benchmark(
     seed: u64,
     receiver: &Receiver,
 ) -> Result<Vec<SchemeRow>, String> {
-    if trials < 1 {
-        return Err("trials must be positive".to_string());
-    }
-    let source = samples(n, trials, seed);
+    validate_trials(trials)?;
+    let source = samples(n, trials, seed)?;
     let targets: Vec<Vec<f64>> = source.iter().map(|(_, _, c)| c.clone()).collect();
     let inputs_8: Vec<(Vec<i128>, Vec<i128>)> = source
         .iter()
-        .map(|(a, b, _)| (quantize(a, 8), quantize(b, 8)))
-        .collect();
+        .map(|(a, b, _)| Ok((quantize(a, 8)?, quantize(b, 8)?)))
+        .collect::<Result<_, String>>()?;
     let inputs_16: Vec<(Vec<i128>, Vec<i128>)> = source
         .iter()
-        .map(|(a, b, _)| (quantize(a, 16), quantize(b, 16)))
-        .collect();
+        .map(|(a, b, _)| Ok((quantize(a, 16)?, quantize(b, 16)?)))
+        .collect::<Result<_, String>>()?;
 
     let scheme_tiles = candidates(n)?;
     let expected_entries = n.pow(6);
@@ -123,21 +122,14 @@ pub fn benchmark(
         fixed.insert(16, fixed_bench(tile, 16, &inputs_16, &targets)?);
 
         let energy_sweep = sweep(tile, &fixed)?;
+        let mzi_seed = u128::from(seed) + 1;
         let mzi_runs: Vec<SimulationRun> = MZI_CONFIGS
             .iter()
             .map(|&(bits, sigma)| {
                 let cases = if bits == 8 { &inputs_8 } else { &inputs_16 };
-                simulate(
-                    tile,
-                    cases,
-                    &targets,
-                    bits,
-                    sigma,
-                    seed.wrapping_add(1),
-                    receiver,
-                )
+                simulate(tile, cases, &targets, bits, sigma, mzi_seed, receiver)
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
 
         let tm = metrics(tile)?;
         ranks.push((name.clone(), tm.rank));
@@ -167,7 +159,7 @@ pub fn benchmark(
             .iter()
             .enumerate()
             .map(|(k, &(bits, sigma))| noise_metrics(bits, sigma, &runs[k], &sb_runs[k]))
-            .collect();
+            .collect::<Result<_, String>>()?;
     }
 
     let first_wins = compare(&ranks, &mut sweeps)?;
@@ -226,9 +218,7 @@ pub fn build_report(
     seed: u64,
     receiver: Receiver,
 ) -> Result<PackingsReport, String> {
-    if trials < 1 {
-        return Err("trials must be positive".to_string());
-    }
+    validate_trials(trials)?;
     let mut tiles = BTreeMap::new();
     for &n in sizes {
         tiles.insert(n, benchmark(n, trials, seed, &receiver)?);

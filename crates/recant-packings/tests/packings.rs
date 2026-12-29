@@ -9,8 +9,8 @@ use recant_packings::energy::crossover;
 use recant_packings::fixed::{execute, extremes, layout, multiply_int};
 use recant_packings::linear::{Linear, Tap};
 use recant_packings::photonic::{
-    Complex64, PyRandom, Receiver, analytical_l1_noise_factor, detect, field, noise_metrics,
-    quantize, samples, simulate,
+    Complex64, PyRandom, Receiver, SimulationRun, analytical_l1_noise_factor, detect, field,
+    noise_metrics, quantize, samples, simulate,
 };
 use recant_packings::proof::prove;
 use recant_packings::report::{
@@ -194,23 +194,74 @@ fn all_28_circuits_proved_replayed_and_deterministic() {
     assert!(!four["polynomial"].pareto_exact);
     assert!(!four["polynomial"].pareto_with_noise);
 
-    // Width-scaled MAC comparison honestly reflects 8-bit operand growth vs 64-bit win.
+    // Width-scaled MAC comparison honestly reflects 8-bit operand growth vs 64-bit win,
+    // pinned with exact numeric unit & scale checks (pJ, area ratio, MAC equivalent, and MZI dB).
     assert!(
-        four["short"].energy[&8].width_scaled_mac_equivalent
-            > four["schoolbook"].energy[&8].width_scaled_mac_equivalent
+        report
+            .energy_model
+            .width_scaled_mac
+            .contains("exclude copy CNOTs")
     );
     assert!(
-        four["short"].energy[&8].word_add_width_scaled_pj
-            > four["schoolbook"].energy[&8].word_add_width_scaled_pj
+        report
+            .energy_model
+            .width_scaled_mac
+            .contains("forward and reverse")
     );
-    assert!(
-        four["short"].energy[&64].width_scaled_mac_equivalent
-            < four["schoolbook"].energy[&64].width_scaled_mac_equivalent
-    );
-    assert!(
-        four["short"].energy[&64].word_add_width_scaled_pj
-            < four["schoolbook"].energy[&64].word_add_width_scaled_pj
-    );
+    for (row, bits, area, mac_eq, flat_pj, ws_pj) in [
+        (four["schoolbook"], 8usize, 1.0, 64.0, 114.49856, 120.66176),
+        (
+            four["schoolbook"],
+            64usize,
+            1.0,
+            64.0,
+            6806.36416,
+            6847.04128,
+        ),
+        (
+            four["short"],
+            8usize,
+            2.640625,
+            126.75,
+            102.41184,
+            261.39672,
+        ),
+        (
+            four["short"],
+            64usize,
+            1.162353515625,
+            55.79296875,
+            5237.07648,
+            6150.33432,
+        ),
+        (
+            eight["short x Winograd"],
+            8usize,
+            3.515625,
+            1181.25,
+            730.13376,
+            2417.15568,
+        ),
+        (
+            eight["short x Winograd"],
+            64usize,
+            1.230712890625,
+            413.51953125,
+            36765.5424,
+            45714.86832,
+        ),
+    ] {
+        let e = &row.energy[&bits];
+        assert!((e.operand_area_ratio - area).abs() < 1e-12);
+        assert!((e.width_scaled_mac_equivalent - mac_eq).abs() < 1e-9);
+        assert!((e.flat_mac_word_add_pj - flat_pj).abs() < 1e-9);
+        assert!((e.word_add_width_scaled_pj - ws_pj).abs() < 1e-9);
+    }
+    assert!((four["schoolbook"].mzi[0].snr_db - 42.727_172_298_458_06).abs() < 1e-11);
+    assert!((four["short"].mzi[0].snr_db - 13.613_585_456_486_891).abs() < 1e-11);
+    assert!((four["short"].mzi[0].loss_db - 29.113_586_841_971_166).abs() < 1e-11);
+    assert!((eight["short x Winograd"].mzi[0].snr_db - (-0.564_241_816_582_092)).abs() < 1e-11);
+    assert!((eight["short x Winograd"].mzi[0].loss_db - 42.075_225_950_187_2).abs() < 1e-11);
 }
 
 #[test]
@@ -233,33 +284,97 @@ fn proof_detects_tiny_spurious_monomial_and_bad_denominator() {
 
 #[test]
 fn receiver_input_limits_and_order_independent_reference() {
-    assert_eq!(quantize(&[-1.0, 0.5, 1.0], 8), vec![-128, 64, 127]);
+    assert_eq!(quantize(&[-1.0, 0.5, 1.0], 8).unwrap(), vec![-128, 64, 127]);
+    assert!(quantize(&[f64::NAN], 8).is_err());
+    assert!(quantize(&[f64::INFINITY], 8).is_err());
+    assert!(quantize(&[f64::NEG_INFINITY], 8).is_err());
+
     let r = Receiver::default();
-    let bright = field(1.0, 0.0, 0.0, 0.01);
-    let dark = field(0.0, 0.0, 0.0, 0.01);
+    let bright = field(1.0, 0.0, 0.0, 0.01).unwrap();
+    let dark = field(0.0, 0.0, 0.0, 0.01).unwrap();
     assert!((bright.norm_sq() / dark.norm_sq() - 1e4).abs() < 1e-6);
     assert!((detect(bright, Complex64::new(-bright.re, -bright.im), &r, 0.0) + 1.0).abs() < 1e-12);
     assert!((detect(dark, dark, &r, 0.0) - 1e-4).abs() < 1e-12);
     assert!((detect(dark, dark.conj(), &r, 0.0) + 1e-4).abs() < 1e-12);
     assert!(r.variance(2.0) > r.variance(0.0));
     assert!(r.variance(0.0) > 0.0);
-    assert!((field(1.0, std::f64::consts::PI, 0.5, 0.0).re + 1.5).abs() < 1e-12);
+    assert!((field(1.0, std::f64::consts::PI, 0.5, 0.0).unwrap().re + 1.5).abs() < 1e-12);
+    assert!(field(1.0001, 0.0, 0.0, 0.0).is_err());
+    assert!(field(-1.0001, 0.0, 0.0, 0.0).is_err());
+    assert!(field(f64::NAN, 0.0, 0.0, 0.0).is_err());
+    assert!(field(0.0, f64::NAN, 0.0, 0.0).is_err());
 
-    let src = samples(2, 4, 17);
+    let src = samples(2, 4, 17).unwrap();
     let cases: Vec<(Vec<i128>, Vec<i128>)> = src
         .iter()
-        .map(|(a, b, _)| (quantize(a, 8), quantize(b, 8)))
+        .map(|(a, b, _)| (quantize(a, 8).unwrap(), quantize(b, 8).unwrap()))
         .collect();
     let targets: Vec<Vec<f64>> = src.into_iter().map(|(_, _, c)| c).collect();
-    let poly_run = simulate(&polynomial(), &cases, &targets, 8, 0.01, 18, &r);
-    let sb_run = simulate(&schoolbook(2), &cases, &targets, 8, 0.01, 18, &r);
-    let sb_m = noise_metrics(8, 0.01, &sb_run, &sb_run);
-    let poly_m = noise_metrics(8, 0.01, &poly_run, &sb_run);
+    let poly_run = simulate(&polynomial(), &cases, &targets, 8, 0.01, 18, &r).unwrap();
+    let sb_run = simulate(&schoolbook(2), &cases, &targets, 8, 0.01, 18, &r).unwrap();
+    let sb_m = noise_metrics(8, 0.01, &sb_run, &sb_run).unwrap();
+    let poly_m = noise_metrics(8, 0.01, &poly_run, &sb_run).unwrap();
     assert_eq!(sb_m.loss_db, 0.0);
     assert!(poly_m.loss_db > 0.0);
     assert!(
-        analytical_l1_noise_factor(&polynomial()) >= analytical_l1_noise_factor(&schoolbook(2))
+        analytical_l1_noise_factor(&polynomial()).unwrap()
+            >= analytical_l1_noise_factor(&schoolbook(2)).unwrap()
     );
+
+    // Fail closed on NaN in noise_metrics (never silently drop NaN from min/worst).
+    let nan_trial = SimulationRun {
+        snr_db: 30.0,
+        trial_snr: vec![30.0, f64::NAN, 28.0],
+    };
+    let clean_ref = SimulationRun {
+        snr_db: 35.0,
+        trial_snr: vec![35.0, 35.0, 35.0],
+    };
+    assert!(noise_metrics(8, 0.01, &nan_trial, &clean_ref).is_err());
+    assert!(noise_metrics(8, 0.01, &clean_ref, &nan_trial).is_err());
+    let nan_agg = SimulationRun {
+        snr_db: f64::NAN,
+        trial_snr: vec![30.0, 30.0, 30.0],
+    };
+    assert!(noise_metrics(8, 0.01, &nan_agg, &clean_ref).is_err());
+}
+
+#[test]
+fn u64_max_seed_matches_cpython_random_2_pow_64() {
+    let mut rng = PyRandom::from_u128(u128::from(u64::MAX) + 1);
+    let want = [
+        0.977_646_274_383_850_5,
+        0.371_110_596_448_160_8,
+        0.499_658_912_305_316_34,
+        0.624_559_686_626_233_3,
+    ];
+    for expected in want {
+        let got = rng.random();
+        assert!(
+            (got - expected).abs() < 1e-16,
+            "2^64 seed mismatch: {got} vs {expected}"
+        );
+    }
+
+    let report = build_report(&[4], 1, u64::MAX, Receiver::default()).expect("u64::MAX report");
+    let four = tile_map(&report, 4);
+    let sb_mzi = &four["schoolbook"].mzi;
+    let expected_snr = [
+        42.003_524_881_502_315,
+        32.109_887_176_071_06,
+        44.696_984_020_180_88,
+        33.004_886_455_775_235,
+    ];
+    for (m, want_snr) in sb_mzi.iter().zip(expected_snr) {
+        assert!(
+            (m.snr_db - want_snr).abs() < 1e-11,
+            "u64::MAX schoolbook mzi ({}, {}) mismatch: {} vs {}",
+            m.input_bits,
+            m.sigma,
+            m.snr_db,
+            want_snr
+        );
+    }
 }
 
 #[test]

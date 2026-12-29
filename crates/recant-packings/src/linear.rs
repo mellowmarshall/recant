@@ -24,12 +24,24 @@ impl Tap {
         Self { index, scale: 1 }
     }
 
-    /// Multiply this tap's scale by `factor`.
+    /// Checked scale multiplication returning `None` on `i128` overflow.
+    #[must_use]
+    pub const fn checked_times(self, factor: i128) -> Option<Self> {
+        match self.scale.checked_mul(factor) {
+            Some(scale) => Some(Self {
+                index: self.index,
+                scale,
+            }),
+            None => None,
+        }
+    }
+
+    /// Multiply this tap's scale by `factor`, panicking on `i128` overflow.
     #[must_use]
     pub const fn times(self, factor: i128) -> Self {
-        Self {
-            index: self.index,
-            scale: self.scale * factor,
+        match self.checked_times(factor) {
+            Some(tap) => tap,
+            None => panic!("tap scale overflow"),
         }
     }
 }
@@ -100,9 +112,9 @@ impl Linear {
             .collect()
     }
 
-    /// Expand every wire (inputs + gates) and every output into sparse input-index linear forms.
-    #[must_use]
-    pub fn expanded(&self) -> (Vec<SparseRow>, Vec<SparseRow>) {
+    /// Checked expansion of every wire (inputs + gates) and every output into sparse linear forms,
+    /// failing closed on any `i128` arithmetic overflow or out-of-bounds tap index.
+    pub fn checked_expanded(&self) -> Result<(Vec<SparseRow>, Vec<SparseRow>), String> {
         let mut wires: Vec<SparseRow> = (0..self.inputs)
             .map(|i| {
                 let mut m = BTreeMap::new();
@@ -110,34 +122,59 @@ impl Linear {
                 m
             })
             .collect();
-        let scaled = |wires: &[SparseRow], t: Tap| -> SparseRow {
+        let scaled = |wires: &[SparseRow], t: Tap| -> Result<SparseRow, String> {
             if t.scale == 0 {
-                return BTreeMap::new();
+                return Ok(BTreeMap::new());
             }
-            wires[t.index]
-                .iter()
-                .map(|(&i, &v)| (i, v * t.scale))
-                .collect()
+            let src = wires
+                .get(t.index)
+                .ok_or_else(|| format!("linear tap index {} out of bounds", t.index))?;
+            let mut out = BTreeMap::new();
+            for (&i, &v) in src {
+                let prod = v
+                    .checked_mul(t.scale)
+                    .ok_or("linear expansion integer overflow")?;
+                out.insert(i, prod);
+            }
+            Ok(out)
         };
         for &(a, b) in &self.gates {
-            let mut row = scaled(&wires, a);
-            for (i, v) in scaled(&wires, b) {
+            let mut row = scaled(&wires, a)?;
+            for (i, v) in scaled(&wires, b)? {
                 let entry = row.entry(i).or_insert(0);
-                *entry += v;
+                *entry = entry
+                    .checked_add(v)
+                    .ok_or("linear expansion integer overflow")?;
                 if *entry == 0 {
                     row.remove(&i);
                 }
             }
             wires.push(row);
         }
-        let outputs = self.outputs.iter().map(|&t| scaled(&wires, t)).collect();
-        (wires, outputs)
+        let mut outputs = Vec::with_capacity(self.outputs.len());
+        for &t in &self.outputs {
+            outputs.push(scaled(&wires, t)?);
+        }
+        Ok((wires, outputs))
+    }
+
+    /// Checked sparse input-index linear forms of all outputs.
+    pub fn checked_rows(&self) -> Result<Vec<SparseRow>, String> {
+        Ok(self.checked_expanded()?.1)
+    }
+
+    /// Expand every wire (inputs + gates) and every output into sparse input-index linear forms.
+    #[must_use]
+    pub fn expanded(&self) -> (Vec<SparseRow>, Vec<SparseRow>) {
+        self.checked_expanded()
+            .expect("linear expansion overflow or invalid tap")
     }
 
     /// Sparse input-index linear forms of all outputs.
     #[must_use]
     pub fn rows(&self) -> Vec<SparseRow> {
-        self.expanded().1
+        self.checked_rows()
+            .expect("linear expansion overflow or invalid tap")
     }
 }
 

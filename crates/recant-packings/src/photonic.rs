@@ -6,6 +6,22 @@ use crate::fixed::multiply_f64;
 use crate::linear::Tile;
 pub use crate::prng::PyRandom;
 
+/// Safe upper bound on Monte Carlo trial count to prevent allocation panics.
+pub const MAX_TRIALS: usize = 1_000_000;
+
+/// Validate that `trials` is in `1..=MAX_TRIALS`.
+pub fn validate_trials(trials: usize) -> Result<(), String> {
+    if trials < 1 {
+        return Err("trials must be positive".to_string());
+    }
+    if trials > MAX_TRIALS {
+        return Err(format!(
+            "trials {trials} exceeds maximum supported value {MAX_TRIALS}"
+        ));
+    }
+    Ok(())
+}
+
 /// Decibels per effective bit of resolution (`20 * log10(2)`).
 pub fn db_per_bit() -> f64 {
     20.0 * 2.0f64.log10()
@@ -99,16 +115,24 @@ impl Receiver {
     }
 }
 
-/// Modulated optical field amplitude for normalized signed input `value` with phase/gain error and quadrature leakage.
-#[must_use]
-pub fn field(value: f64, phase: f64, gain: f64, leakage: f64) -> Complex64 {
-    let v = value.clamp(-1.0, 1.0);
-    let sin_theta = (1.0 - v * v).max(0.0).sqrt();
+/// Modulated optical field amplitude for normalized signed input `value` in `[-1, 1]`
+/// with phase/gain error and quadrature leakage. Fails closed outside `[-1, 1]` or on non-finite input.
+pub fn field(value: f64, phase: f64, gain: f64, leakage: f64) -> Result<Complex64, String> {
+    if !value.is_finite() || value.abs() > 1.0 {
+        return Err(format!("optical field input {value} outside [-1, 1]"));
+    }
+    if !phase.is_finite() || !gain.is_finite() || !leakage.is_finite() {
+        return Err("non-finite optical field parameter".to_string());
+    }
+    let sin_theta = (1.0 - value * value).max(0.0).sqrt();
     let (sin_p, cos_p) = phase.sin_cos();
-    let cos_angle = v * cos_p - sin_theta * sin_p;
-    let sin_angle = sin_theta * cos_p + v * sin_p;
+    let cos_angle = value * cos_p - sin_theta * sin_p;
+    let sin_angle = sin_theta * cos_p + value * sin_p;
     let scale = 1.0 + gain;
-    Complex64::new(cos_angle * scale, leakage * sin_angle * scale)
+    Ok(Complex64::new(
+        cos_angle * scale,
+        leakage * sin_angle * scale,
+    ))
 }
 
 /// Balanced coherent detection of fields `x` and `y` with additive shot+thermal Gaussian noise `normal`.
@@ -119,37 +143,66 @@ pub fn detect(x: Complex64, y: Complex64, receiver: &Receiver, normal: f64) -> f
     signal + normal * variance.sqrt()
 }
 
+/// Sampled unquantized matrix pair `(A, B)` and exact product `A * B`.
+pub type SampleTriple = (Vec<f64>, Vec<f64>, Vec<f64>);
+
 /// Generate `trials` uniform `[-1, 1)` matrix pairs `(A, B)` and exact `f64` products `A * B`.
-#[must_use]
-pub fn samples(n: usize, trials: usize, seed: u64) -> Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+pub fn samples(n: usize, trials: usize, seed: u64) -> Result<Vec<SampleTriple>, String> {
+    validate_trials(trials)?;
+    let size = n.checked_mul(n).ok_or("matrix dimension overflow")?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(trials)
+        .map_err(|_| format!("cannot allocate {trials} trials"))?;
     let mut rng = PyRandom::new(seed);
-    let size = n * n;
-    let mut out = Vec::with_capacity(trials);
     for _ in 0..trials {
         let a: Vec<f64> = (0..size).map(|_| rng.random() * 2.0 - 1.0).collect();
         let b: Vec<f64> = (0..size).map(|_| rng.random() * 2.0 - 1.0).collect();
         let c = multiply_f64(&a, &b, n);
         out.push((a, b, c));
     }
-    out
+    Ok(out)
 }
 
-/// Quantize `[-1, 1)` entries to signed Q1.(b-1) integers with round-half-to-even clamping.
-#[must_use]
-pub fn quantize(row: &[f64], bits: usize) -> Vec<i128> {
+/// Quantize finite `[-1, 1)` entries to signed Q1.(b-1) integers with round-half-to-even clamping.
+/// Fails closed on `NaN`, infinite inputs, or invalid `bits`.
+pub fn quantize(row: &[f64], bits: usize) -> Result<Vec<i128>, String> {
+    if bits == 0 || bits > 127 {
+        return Err(format!("invalid quantization width {bits}"));
+    }
     let half = 1i128 << (bits - 1);
     let half_f = half as f64;
-    row.iter()
-        .map(|&x| ((x * half_f).round_ties_even() as i128).clamp(-half, half - 1))
-        .collect()
+    let mut out = Vec::with_capacity(row.len());
+    for &x in row {
+        if !x.is_finite() {
+            return Err(format!("non-finite input to quantize: {x}"));
+        }
+        let scaled = x * half_f;
+        if !scaled.is_finite() {
+            return Err(format!("quantize scaling overflow for input {x}"));
+        }
+        let q = if scaled <= -half_f {
+            -half
+        } else if scaled >= half_f {
+            half - 1
+        } else {
+            (scaled.round_ties_even() as i128).clamp(-half, half - 1)
+        };
+        out.push(q);
+    }
+    Ok(out)
 }
 
-fn dot_int_slice(row: &[(usize, i128)], values: &[i128]) -> f64 {
+fn dot_int_slice(row: &[(usize, i128)], values: &[i128]) -> Result<f64, String> {
     let mut sum = 0i128;
     for &(i, coeff) in row {
-        sum += coeff * values[i];
+        let prod = coeff
+            .checked_mul(values[i])
+            .ok_or("optical lane integer mul overflow")?;
+        sum = sum
+            .checked_add(prod)
+            .ok_or("optical lane integer add overflow")?;
     }
-    sum as f64
+    Ok(sum as f64)
 }
 
 fn dot_f64_slice(row: &[(usize, f64)], values: &[f64]) -> f64 {
@@ -183,21 +236,26 @@ struct OpticalLane {
 }
 
 /// Simulate optical MZI coherent detection for `tile` across quantized `cases` and unquantized `targets`.
-#[must_use]
 pub fn simulate(
     tile: &Tile,
     cases: &[(Vec<i128>, Vec<i128>)],
     targets: &[Vec<f64>],
     bits: usize,
     sigma: f64,
-    seed: u64,
+    seed: u128,
     receiver: &Receiver,
-) -> SimulationRun {
-    let u = tile.u.rows();
-    let v = tile.v.rows();
+) -> Result<SimulationRun, String> {
+    if bits == 0 || bits > 127 {
+        return Err(format!("invalid quantization width {bits}"));
+    }
+    if cases.len() != targets.len() {
+        return Err("simulate cases and targets length mismatch".to_string());
+    }
+    let u = tile.u.checked_rows()?;
+    let v = tile.v.checked_rows()?;
     let w: Vec<Vec<(usize, f64)>> = tile
         .w
-        .rows()
+        .checked_rows()?
         .into_iter()
         .map(|row| row.into_iter().map(|(i, c)| (i, c as f64)).collect())
         .collect();
@@ -215,10 +273,15 @@ pub fn simulate(
             }
         })
         .collect();
-    let divisor = (tile.u.denominator * tile.v.denominator * tile.w.denominator) as f64;
+    let divisor = tile
+        .u
+        .denominator
+        .checked_mul(tile.v.denominator)
+        .and_then(|d| d.checked_mul(tile.w.denominator))
+        .ok_or("denominator product overflow")? as f64;
     let half = (1u128 << (bits - 1)) as f64;
     let leakage = receiver.leakage();
-    let mut rng = PyRandom::new(seed);
+    let mut rng = PyRandom::from_u128(seed);
     let mut signal = 0.0f64;
     let mut error = 0.0f64;
     let mut trial_snr = Vec::with_capacity(cases.len());
@@ -228,17 +291,17 @@ pub fn simulate(
         products.clear();
         for lane in &lanes {
             let x = field(
-                dot_int_slice(&lane.left, a) / (lane.s * half),
+                dot_int_slice(&lane.left, a)? / (lane.s * half),
                 rng.gauss(0.0, sigma),
                 rng.gauss(0.0, sigma),
                 leakage,
-            );
+            )?;
             let y = field(
-                dot_int_slice(&lane.right, b) / (lane.t * half),
+                dot_int_slice(&lane.right, b)? / (lane.t * half),
                 rng.gauss(0.0, sigma),
                 rng.gauss(0.0, sigma),
                 leakage,
-            );
+            )?;
             products.push(lane.s * lane.t * detect(x, y, receiver, rng.gauss(0.0, 1.0)) / divisor);
         }
         let power: f64 = truth.iter().map(|&x| x * x).sum();
@@ -254,10 +317,10 @@ pub fn simulate(
         error += residual;
         trial_snr.push(snr(power, residual));
     }
-    SimulationRun {
+    Ok(SimulationRun {
         snr_db: snr(signal, error),
         trial_snr,
-    }
+    })
 }
 
 /// Coherent optical MZI noise report entry for one `(input_bits, sigma)` operating point.
@@ -281,24 +344,43 @@ pub struct MziMetrics {
     pub max_paired_enob_loss: f64,
 }
 
-/// Summarize one simulation run against the same-size `schoolbook` reference run.
-#[must_use]
+/// Summarize one simulation run against the same-size `schoolbook` reference run,
+/// failing closed on any `NaN`, infinity, or mismatched trial arrays.
 pub fn noise_metrics(
     bits: usize,
     sigma: f64,
     run: &SimulationRun,
     reference: &SimulationRun,
-) -> MziMetrics {
-    let min_snr_db = run.trial_snr.iter().copied().fold(f64::INFINITY, f64::min);
-    let worst = reference
-        .trial_snr
-        .iter()
-        .zip(&run.trial_snr)
-        .map(|(&before, &after)| before - after)
-        .fold(f64::NEG_INFINITY, f64::max);
+) -> Result<MziMetrics, String> {
+    if !sigma.is_finite() || !run.snr_db.is_finite() || !reference.snr_db.is_finite() {
+        return Err("non-finite optical SNR or sigma".to_string());
+    }
+    if run.trial_snr.is_empty() || run.trial_snr.len() != reference.trial_snr.len() {
+        return Err("mismatched or empty optical trial SNR arrays".to_string());
+    }
+    let mut min_snr_db = f64::INFINITY;
+    let mut worst = f64::NEG_INFINITY;
+    for (&after, &before) in run.trial_snr.iter().zip(&reference.trial_snr) {
+        if !after.is_finite() || !before.is_finite() {
+            return Err("non-finite per-trial optical SNR".to_string());
+        }
+        if after < min_snr_db {
+            min_snr_db = after;
+        }
+        let diff = before - after;
+        if !diff.is_finite() {
+            return Err("non-finite paired optical SNR loss".to_string());
+        }
+        if diff > worst {
+            worst = diff;
+        }
+    }
     let db_bit = db_per_bit();
     let loss_db = reference.snr_db - run.snr_db;
-    MziMetrics {
+    if !loss_db.is_finite() {
+        return Err("non-finite aggregate optical SNR loss".to_string());
+    }
+    Ok(MziMetrics {
         input_bits: bits,
         sigma,
         snr_db: run.snr_db,
@@ -307,16 +389,20 @@ pub fn noise_metrics(
         enob_loss: loss_db / db_bit,
         max_paired_loss_db: worst,
         max_paired_enob_loss: worst / db_bit,
-    }
+    })
 }
 
 /// Analytical Frobenius-weighted receiver noise amplification factor `sum_r ||W_{:,r}||_2^2 * (||U_r||_1 * ||V_r||_1)^2`.
-#[must_use]
-pub fn analytical_l1_noise_factor(tile: &Tile) -> f64 {
-    let u = tile.u.rows();
-    let v = tile.v.rows();
-    let w = tile.w.rows();
-    let divisor = (tile.u.denominator * tile.v.denominator * tile.w.denominator) as f64;
+pub fn analytical_l1_noise_factor(tile: &Tile) -> Result<f64, String> {
+    let u = tile.u.checked_rows()?;
+    let v = tile.v.checked_rows()?;
+    let w = tile.w.checked_rows()?;
+    let divisor = tile
+        .u
+        .denominator
+        .checked_mul(tile.v.denominator)
+        .and_then(|d| d.checked_mul(tile.w.denominator))
+        .ok_or("denominator product overflow")? as f64;
     let inv_div2 = 1.0 / (divisor * divisor);
     let mut w_col_sq = vec![0.0f64; tile.rank()];
     for row in &w {
@@ -325,7 +411,7 @@ pub fn analytical_l1_noise_factor(tile: &Tile) -> f64 {
             w_col_sq[r] += cf * cf;
         }
     }
-    u.iter()
+    Ok(u.iter()
         .zip(&v)
         .enumerate()
         .map(|(r, (a, b))| {
@@ -333,5 +419,5 @@ pub fn analytical_l1_noise_factor(tile: &Tile) -> f64 {
             let t: f64 = b.values().map(|c| c.unsigned_abs() as f64).sum();
             w_col_sq[r] * (s * t) * (s * t) * inv_div2
         })
-        .sum()
+        .sum())
 }

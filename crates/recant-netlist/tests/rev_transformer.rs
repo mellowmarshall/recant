@@ -10,7 +10,7 @@ use recant_netlist::netlist;
 use recant_netlist::optical::RevGate;
 use recant_netlist::optical_synth::{synthesize_module, synthesize_netlist_forward};
 use recant_netlist::r4lal::R4lalNetlist;
-use recant_netlist::r4lal_lower::lower_rev_circuit_r4lal;
+use recant_netlist::r4lal_lower::{lower_module_r4lal, lower_rev_circuit_r4lal};
 
 fn check_energy(net: &R4lalNetlist) {
     let wire = NetRc {
@@ -52,7 +52,7 @@ fn check_energy(net: &R4lalNetlist) {
 
 fn check(kernel: &cases::Kernel, width: usize) {
     let name = kernel.name;
-    let (_, m) = recant_netlist::emit_rc::load_module(&kernel.path).unwrap();
+    let m = recant_netlist::emit_rc::parse_module(&kernel.path, kernel.source).unwrap();
     let graph = netlist::generate(&m, width, &[]).unwrap();
     let direct = synthesize_module(&m, width, &[]).unwrap();
     let bennett = synthesize_netlist_forward(&graph).unwrap();
@@ -97,17 +97,36 @@ fn check(kernel: &cases::Kernel, width: usize) {
         assert_eq!(net.simulate_reverse(&out).unwrap(), *input);
     }
     check_energy(&net);
+    let staged = lower_module_r4lal(&m, width, &[]).unwrap();
+    assert!(staged.zero_garbage && staged.terminal_stage() < net.terminal_stage());
+    assert!(staged.metrics.transistor_count < metrics.transistor_count);
+    assert!(staged.metrics.useful_logic_ops <= metrics.useful_logic_ops);
+    for input in &inputs {
+        let out = staged.simulate(input).unwrap();
+        assert_eq!(out, net.simulate(input).unwrap());
+        assert_eq!(staged.simulate_reverse(&out).unwrap(), *input);
+    }
+    println!(
+        "{name} w={width} staged: stages {} -> {}, cells {} -> {}, FETs {} -> {}",
+        net.terminal_stage(),
+        staged.terminal_stage(),
+        metrics.cell_count,
+        staged.metrics.cell_count,
+        metrics.transistor_count,
+        staged.metrics.transistor_count
+    );
 }
 
 #[test]
 fn reversible_transformer() {
     for kernel in cases::kernels() {
-        if matches!(
-            kernel.name,
-            "lifting_rotary_mixer" | "bitlinear_ternary_schoolbook"
-        ) {
-            check(&kernel, 8);
+        let widths: &[usize] = match kernel.name {
+            "lifting_rotary_mixer" | "bitlinear_ternary_schoolbook" => &[4, 8, 16],
+            "branchless_relu_clamp4" | "rev_transformer_microblock4" => &[4],
+            _ => &[16],
+        };
+        for &width in widths {
+            check(&kernel, width);
         }
-        check(&kernel, 16);
     }
 }

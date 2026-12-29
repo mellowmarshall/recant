@@ -187,7 +187,10 @@ impl RevBuilder {
                     node_wire[id] = Some(w);
                 }
                 Gate::Op { op, ins } => {
-                    let dst = self.alloc_scratch();
+                    let dst = self.alloc_scratch_for(ins.iter().filter_map(|b| match b {
+                        Bit::Node { id, .. } => node_wire[*id],
+                        Bit::Const(_) => None,
+                    }));
                     scratch_used.push(dst);
                     node_wire[id] = Some(dst);
                     self.emit_graph_op(*op, ins, &node_wire, dst)?;
@@ -407,12 +410,9 @@ impl RevBuilder {
                     };
                     self.emit_const_update(dst_wires, dv, new_v)?;
                 } else {
-                    let op_wires: Vec<usize> =
-                        (0..self.width).map(|_| self.alloc_scratch()).collect();
                     let copy_start = self.gates.len();
-                    for (i, &bit) in out_word.iter().enumerate() {
-                        self.xor_bit_into(bit, &node_wire, op_wires[i])?;
-                    }
+                    let (op_wires, copies) =
+                        self.operand_lanes(&out_word, &node_wire, &scratch_used)?;
                     let copy_gates = self.gates[copy_start..].to_vec();
                     match op {
                         UpdateOp::Add => self.emit_add_inplace(&op_wires, dst_wires)?,
@@ -421,7 +421,7 @@ impl RevBuilder {
                     for &cg in copy_gates.iter().rev() {
                         self.push_raw(cg)?;
                     }
-                    for w in op_wires.into_iter().rev() {
+                    for w in copies.into_iter().rev() {
                         self.free_scratch(w);
                     }
                 }

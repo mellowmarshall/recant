@@ -12,6 +12,16 @@ use crate::r4lal::rc::{Attach, Mesh};
 use crate::r4lal::tech::Tech;
 
 const MIN_CAP_F: f64 = 1e-21;
+const PIN_LOAD_F_PER_FET: f64 = 1.0e-15;
+
+#[doc = "Clock wiring in the emitted netlist."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClockView {
+    #[doc = "Every extracted resistor, reduced exactly to the clock pins."]
+    Mesh,
+    #[doc = "Elmore-matched star without coupling between pins, for long transients."]
+    Star,
+}
 
 fn emit_cell(out: &mut String, t: &Tech, role: &str, c: &LibCell) {
     let mut names: Vec<String> = c.graph.nets.iter().map(|n| format!("i_{n}")).collect();
@@ -114,6 +124,7 @@ pub(crate) fn emit(
     attaches: &[Attach],
     meshes: &[Mesh],
     top: &str,
+    view: ClockView,
 ) -> Result<String, String> {
     let mut out = format!(
         "* Post-route extracted netlist of {top}: transistors, cell wiring and routed RC from GDSII polygons\n\n"
@@ -137,10 +148,22 @@ pub(crate) fn emit(
         let root = m
             .attaches
             .iter()
-            .map(|(a, _)| &attaches[*a])
-            .find(|a| a.inst.is_none() && a.l == 4);
-        if let Some(root) = root {
-            w.clock(core, attaches, &root.port, &m.reduced());
+            .map(|&(a, n)| (&attaches[a], n))
+            .find(|(a, _)| a.inst.is_none() && a.l == 4);
+        if let Some((root, node)) = root {
+            let load = |k: usize| {
+                let role = attaches[k].inst.map(|i| &core.placed.insts[i].role);
+                let fets = role.map_or(0, |r| lib.cells[r].graph.fets.len());
+                fets as f64 * PIN_LOAD_F_PER_FET
+            };
+            let small = match view {
+                ClockView::Mesh => m.reduced(),
+                ClockView::Star => {
+                    let loads: Vec<f64> = m.attaches.iter().map(|a| load(a.0)).collect();
+                    m.star(node, &loads)?
+                }
+            };
+            w.clock(core, attaches, &root.port, &small);
             continue;
         }
         let ends: Vec<String> = m

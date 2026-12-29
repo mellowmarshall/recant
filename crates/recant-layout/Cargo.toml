@@ -30,3 +30,8 @@ required-features = ["opt-in"]
 name = "r4lal_silicon_live"
 path = "tests/r4lal_silicon_live.rs"
 required-features = ["opt-in"]
+
+[[test]]
+name = "r4lal_transformer_live"
+path = "tests/r4lal_transformer_live.rs"
+required-features = ["opt-in"]

@@ -46,13 +46,14 @@ impl SiliconBuild {
         )
     }
 
-    #[doc = "Write `<name>.gds`, `.spice`, `.lvs.spice`, `.lvs-tied.spice`, `.report.json`, `.asta.json`, and `.asta.md` into `dir`."]
+    #[doc = "Write `<name>.gds`, `.spice`, `.sim.spice`, `.lvs.spice`, `.lvs-tied.spice`, `.report.json`, `.asta.json`, and `.asta.md` into `dir`."]
     pub fn write_to(&self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let name = &self.net.name;
         for (ext, bytes) in [
             ("gds", self.gds.as_slice()),
             ("spice", self.spice.as_bytes()),
+            ("sim.spice", self.sim_spice.as_bytes()),
             ("lvs.spice", self.lvs_reference.as_bytes()),
             ("lvs-tied.spice", self.lvs_reference_tied.as_bytes()),
             ("report.json", self.to_json().as_bytes()),

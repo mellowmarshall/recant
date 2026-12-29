@@ -4,13 +4,18 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use recant_layout::gds::{GdsCell, HierarchicalGds, write_hierarchical};
-use recant_layout::r4lal::compile::{SiliconBuild, Source, compile_rc};
+use recant_layout::r4lal::compile::{SiliconBuild, Source, compile_netlist, compile_rc};
 use recant_layout::r4lal::gds_in::read_gds;
 use recant_layout::r4lal::library::CellLibrary;
 use recant_layout::r4lal::signoff::SignoffSetup;
 use recant_layout::rules::{Dbu, Layer};
 use recant_layout::shapes::{Layout, Rect};
+use recant_netlist::asta_char::TechNode;
+use recant_netlist::asta_types::AstaConfig;
+use recant_netlist::emit_rc::parse_module;
+use recant_netlist::optical_synth::synthesize_module;
 use recant_netlist::r4lal::R4lalCellKind;
+use recant_netlist::r4lal_lower::lower_rev_circuit_r4lal;
 
 const DBU: Dbu = Dbu { num: 5, den: 1 };
 const MAJ: Source<'_> = Source {
@@ -28,6 +33,24 @@ const ACCUM: Source<'_> = Source {
 const ADDER: Source<'_> = Source {
     name: "adder4",
     text: include_str!("../../recant-netlist/kernels/adder4.rc"),
+    width: 4,
+    zero: &[],
+};
+const ROTARY: Source<'_> = Source {
+    name: "lifting_rotary_mixer",
+    text: include_str!("../../recant-netlist/kernels/transformer/lifting_rotary_mixer.rc"),
+    width: 4,
+    zero: &[],
+};
+const BITLINEAR: Source<'_> = Source {
+    name: "bitlinear_ternary_schoolbook",
+    text: include_str!("../../recant-netlist/kernels/transformer/bitlinear_ternary_schoolbook.rc"),
+    width: 4,
+    zero: &[],
+};
+const RELU_CLAMP: Source<'_> = Source {
+    name: "branchless_relu_clamp4",
+    text: include_str!("../../recant-netlist/kernels/transformer/branchless_relu_clamp4.rc"),
     width: 4,
     zero: &[],
 };
@@ -81,6 +104,25 @@ fn rc_kernels_compile_to_clean_macros_with_matched_spice_and_asta() {
         R4lalCellKind::Buf,
     ] {
         assert!(maj[&kind] > 0);
+    }
+}
+
+#[test]
+fn transformer_kernels_pass_signoff_on_measured_cells_at_unchanged_limits() {
+    let lib = CellLibrary::builtin().unwrap();
+    let setup = SignoffSetup::measured().unwrap();
+    let limits = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
+    for source in [ROTARY, BITLINEAR, RELU_CLAMP] {
+        let b = compile_rc(&source, lib, &setup).unwrap();
+        b.verdict().unwrap();
+        assert!(b.check.is_clean() && b.asta.passed, "{}", b.summary());
+        assert_eq!(b.check.transistors as u64, b.net.metrics.transistor_count);
+        assert_eq!(b.check.mim_caps, 8);
+        assert!(b.asta.provenance.starts_with("[S] ENGINE1_JSON"));
+        let (balance, q) = (&b.asta.balance, &b.asta.resonant_q);
+        assert!(balance.raw_delta_c_over_c < 2.0 / limits.tank_q);
+        assert!(q.q_breakeven * (1.0 + limits.min_q_breakeven_margin) < limits.tank_q);
+        assert!(b.sim_spice.len() < b.spice.len());
     }
 }
 
@@ -266,7 +308,14 @@ fn engine1_payloads_drive_signoff_and_bad_input_fails_closed() {
     ];
     let lib = CellLibrary::builtin().unwrap();
     let strict = SignoffSetup::from_engine1(&files).unwrap();
-    let b = compile_rc(&ADDER, lib, &strict).unwrap();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../recant-netlist/kernels/adder4.rc"
+    );
+    let module = parse_module(path.as_ref(), ADDER.text).unwrap();
+    let circuit = synthesize_module(&module, ADDER.width, &[]).unwrap();
+    let unfused = lower_rev_circuit_r4lal(&circuit, ADDER.name).unwrap();
+    let b = compile_netlist(unfused, lib, &strict).unwrap();
     b.verdict().unwrap();
     assert!(b.asta.provenance.starts_with("[S] ENGINE1_JSON"));
     let missing = compile_rc(&MAJ, lib, &strict).unwrap_err();

@@ -291,7 +291,16 @@ pub fn emit_r4lal_testbench_for_dut(
             net.scratch_outputs.len(),
         )
     };
-    out.push_str(".control\nset noaskquit\nset num_threads=1\n");
+    out.push_str(".save v(vdd) i(vvdd)");
+    for k in 0..4 {
+        let _ = write!(out, " v(p{k}) i(vp{k})");
+    }
+    for (prefix, count) in [(probe_prefix, probe_count), (scr_prefix, scr_count)] {
+        for idx in 0..count {
+            let _ = write!(out, " v({prefix}_{idx}_h) v({prefix}_{idx}_l)");
+        }
+    }
+    out.push_str("\n.control\nset noaskquit\nset num_threads=1\n");
     let _ = writeln!(out, "tran {step:.6e} {t_stop:.6e} 0 {step:.6e}");
     for idx in 0..probe_count {
         let _ = writeln!(

@@ -12,12 +12,12 @@ fn reversible_transformer() {
     for cases::Kernel {
         name,
         path,
+        source,
         inputs,
         reference,
     } in cases::kernels()
     {
-        let src = std::fs::read_to_string(&path).unwrap();
-        let parsed = recant_syntax::contracts::parse_file(&path, &src).unwrap();
+        let parsed = recant_syntax::contracts::parse_file(&path, source).unwrap();
         let (m, _) = recant_mir::lower::lower_contracted(&parsed).unwrap();
         let audit = audit(&m);
         assert_eq!(audit.classification, ChargeClassification::ZeroBurn);

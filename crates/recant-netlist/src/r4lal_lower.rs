@@ -262,7 +262,7 @@ pub fn lower_module_r4lal(
     validate_width_and_zeros(width, m.vars.len(), zero)
         .map_err(|e| R4lalError::Invalid(e.to_string()))?;
     check_module_flags(m).map_err(|e| R4lalError::Invalid(e.to_string()))?;
-    let circuit = optical_synth::synthesize_module(m, width, zero).map_err(R4lalError::Invalid)?;
+    let circuit = optical_synth::synthesize_staged(m, width, zero).map_err(R4lalError::Invalid)?;
     lower_rev_circuit_r4lal(&circuit, &m.main.name)
 }
 
@@ -287,6 +287,17 @@ pub fn lower_rc_source_r4lal(
     let m =
         lower(&prog).map_err(|d| R4lalError::Invalid(format!("{name}: lower failed: {d:?}")))?;
     wf::check(&m).map_err(|e| R4lalError::Invalid(format!("{name}: wf failed: {e:?}")))?;
+    let net = lower_rc_module_r4lal(name, &m, width, zero_names)?;
+    Ok((m, net))
+}
+
+#[doc = "Lower a parsed `.rc` module to a netlist called `name`; `zero_names` start at zero."]
+pub fn lower_rc_module_r4lal(
+    name: &str,
+    m: &Module,
+    width: usize,
+    zero_names: &[&str],
+) -> Result<R4lalNetlist, R4lalError> {
     let mut zero = Vec::with_capacity(zero_names.len());
     for &zn in zero_names {
         let idx = m
@@ -296,7 +307,7 @@ pub fn lower_rc_source_r4lal(
             .ok_or_else(|| R4lalError::Invalid(format!("unknown zero var {zn}")))?;
         zero.push(idx);
     }
-    let mut net = lower_module_r4lal(&m, width, &zero)?;
+    let mut net = lower_module_r4lal(m, width, &zero)?;
     net.name = name.to_string();
-    Ok((m, net))
+    Ok(net)
 }

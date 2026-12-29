@@ -130,7 +130,7 @@ pub(crate) fn assemble(
     ballast_f: [f64; 4],
 ) -> Result<Top, String> {
     let t = &lib.tech;
-    let dy = ballast_rows(t, ballast_f);
+    let dy = ballast_rows(t, ballast_f)?;
     let f = Frame {
         dx: LEFT,
         dy,
@@ -140,7 +140,7 @@ pub(crate) fn assemble(
         ring_high: dy + core.rows + TOP_MARGIN,
     };
     let (cols, rows) = (f.ring_right + 3, f.ring_high + 3);
-    let (rects, plates) = draw_tree(t, &core.tree, &core.trunks, &f, ballast_f);
+    let (rects, plates) = draw_tree(t, &core.tree, &core.trunks, &f, ballast_f)?;
     let mut c = Canvas {
         t,
         rects,

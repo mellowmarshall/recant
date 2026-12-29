@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use recant_layout::r4lal::characterize::{
     CORNERS, CharCorner, cycle_energy, deck, engine1_json, runs,
 };
-use recant_layout::r4lal::compile::{Source, compile_rc};
+use recant_layout::r4lal::compile::compile_netlist;
 use recant_layout::r4lal::library::CellLibrary;
 use recant_layout::r4lal::signoff::SignoffSetup;
+use recant_netlist::emit_rc::load_module;
+use recant_netlist::r4lal_lower::lower_rc_module_r4lal;
 use recant_spice::asap7::tools_dir;
 use recant_spice::gf180_r4lal::Gf180Pdk;
 use recant_spice::ngspice;
@@ -150,13 +152,14 @@ fn main() -> Result<(), String> {
         .map(|p| read(p))
         .collect::<Result<Vec<_>, _>>()?;
     let zero: Vec<&str> = a.zero.iter().map(String::as_str).collect();
-    let source = Source {
-        name,
-        text: &read(path)?,
-        width: a.width,
-        zero: &zero,
+    let setup = if chars.is_empty() && external.is_none() {
+        SignoffSetup::measured()?
+    } else {
+        SignoffSetup::from_engine1(&chars)?
     };
-    let build = compile_rc(&source, lib, &SignoffSetup::from_engine1(&chars)?)?;
+    let (_, module) = load_module(path)?;
+    let net = lower_rc_module_r4lal(name, &module, a.width, &zero).map_err(|e| e.to_string())?;
+    let build = compile_netlist(net, lib, &setup)?;
     build.write_to(out)?;
     println!("{}", build.summary());
     build.verdict()

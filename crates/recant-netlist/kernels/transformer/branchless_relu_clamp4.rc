@@ -1,0 +1,13 @@
+input_word positive saturated
+
+procedure relu4(x, dst)
+  dst += (x & 0x7) & (((x & 0xf) >> 3) - 1)
+
+procedure clamp2(x, dst)
+  dst += (1 ^ (0 - ((x & 0xf) >> 3))) ^
+         ((x ^ 1 ^ (0 - ((x & 0xf) >> 3))) & 1 &
+          (0 - (((x + 2) & 0xf) < 4)))
+
+procedure main
+  call relu4(input_word, positive);
+  call clamp2(input_word, saturated)

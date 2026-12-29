@@ -2,11 +2,8 @@ use crate::{
     Result,
     sizing::{self, BASE, Design},
 };
-use std::{
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use recant_lab::RetryScreen;
+use std::{io::ErrorKind, path::Path};
 
 pub struct Trial {
     pub design: Design,
@@ -39,41 +36,51 @@ impl Trial {
     }
 }
 
-pub fn screen(db: &Path, weak: bool) -> Result<(Vec<Design>, usize)> {
+fn blocked(lab: &RetryScreen, design: Design, run: &crate::Run) -> Result<bool> {
+    let mut params = design.json();
+    params["pdk"] = "gf180".into();
+    params["circuit"] = run.kind.as_str().into();
+    params["vdd_v"] = run.cell.vdd.into();
+    params["f_clk_hz"] = run.cell.hz.into();
+    for corner in crate::corners::CORNERS {
+        params["corner"] = corner.name.into();
+        params["temp_c"] = corner.temp.into();
+        if lab
+            .blocked(&params)
+            .map_err(|e| format!("lab screening failed: {e:#}"))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<Design>, usize)> {
+    let default = run.root.join("lab.db");
+    let path = db.unwrap_or(&default);
+    let lab = match path.symlink_metadata() {
+        Err(e) if db.is_none() && e.kind() == ErrorKind::NotFound => None,
+        _ => Some(RetryScreen::open(path).map_err(|e| format!("lab screening failed: {e:#}"))?),
+    };
     let choices = sizing::domain(weak);
-    let mut p = Command::new("python3")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/spice/resonant/screen.py"))
-        .arg(db)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let params = choices
-        .iter()
-        .map(|d| d.json())
-        .collect::<Vec<_>>()
-        .join(",");
-    let sent = write!(p.stdin.take().unwrap(), "[{params}]");
-    let output = p.wait_with_output().map_err(|e| e.to_string())?;
-    let flags = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
-    if sent.is_err()
-        || !output.status.success()
-        || flags.lines().count() != choices.len()
-        || flags.lines().any(|s| !matches!(s, "0" | "1"))
-    {
-        return Err("lab screening failed".into());
-    }
     let count = choices.len();
-    let allowed: Vec<_> = choices
-        .into_iter()
-        .zip(flags.lines())
-        .filter_map(|(d, f)| (f == "0").then_some(d))
-        .collect();
-    let blocked = count - allowed.len();
-    if !allowed.contains(&BASE) || allowed.iter().any(|d| d.trough <= -150 && !d.shifted) {
-        return Err("invalid lab screen or blocked baseline".into());
+    let mut allowed = Vec::with_capacity(count);
+    for design in choices {
+        if design.trough <= -150 && !design.shifted {
+            continue;
+        }
+        if let Some(lab) = &lab
+            && blocked(lab, design, run)?
+        {
+            if design == BASE {
+                return Err("lab screening blocked baseline".into());
+            }
+            continue;
+        }
+        allowed.push(design);
     }
-    Ok((allowed, blocked))
+    let rejected = count - allowed.len();
+    Ok((allowed, rejected))
 }
 
 pub fn select(pool: &mut Vec<Design>, tried: &[Trial], step: usize) -> Design {

@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::{NamedTempFile, TempPath};
@@ -28,6 +28,17 @@ pub fn connect(path: &Path) -> Result<Connection> {
     conn.busy_timeout(Duration::from_secs(10))?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
     Ok(conn)
+}
+
+pub fn remove_sidecars(root: &Path) -> Result<()> {
+    for name in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
+        match fs::remove_file(root.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 fn init(root: &Path) -> Result<()> {
@@ -52,6 +63,7 @@ fn init(root: &Path) -> Result<()> {
         }
         fs::create_dir_all(root.join("cards"))?;
     }
+    remove_sidecars(root)?;
     db.persist_noclobber(root.join("lab.db"))?;
     File::open(root)?.sync_all()?;
     Ok(())

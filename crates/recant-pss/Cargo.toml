@@ -10,8 +10,13 @@ repository.workspace = true
 [features]
 opt-in = []
 
+[dependencies]
+recant-lab = { path = "../recant-lab" }
+serde_json = "1"
+
 [dev-dependencies]
 recant-netlist = { path = "../recant-netlist" }
+tempfile = "3"
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-use crate::normalize::{csv, pretty, strings, text};
+use crate::normalize::{csv, pretty, scalar_text, strings, text};
 use crate::query::Filters;
 use crate::retry;
 use crate::store::Store;
@@ -193,11 +193,11 @@ impl Run {
                 raw[key] = s.into();
             }
         }
-        if text(&raw, "host").is_empty() {
+        if scalar_text(&raw, "host")?.is_empty() {
             raw["host"] = crate::host()?.into();
         }
         for (key, flag) in [("git_sha", "--short=12"), ("branch", "--abbrev-ref")] {
-            if text(&raw, key).is_empty() {
+            if scalar_text(&raw, key)?.is_empty() {
                 raw[key] = git(flag).into();
             }
         }

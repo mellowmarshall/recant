@@ -25,7 +25,7 @@ pub struct Point {
     pub slope: [f64; 2],
 }
 
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     let table: [u32; 256] = std::array::from_fn(|i| {
         let mut v = i as u32;
         for _ in 0..8 {
@@ -125,8 +125,17 @@ fn decode(
             ]);
         }
         let mut junction = Vec::with_capacity(n);
-        for _ in 0..n {
-            junction.push([number(&mut buf)?, number(&mut buf)?]);
+        for i in 0..n {
+            let currents = [number(&mut buf)?, number(&mut buf)?];
+            if currents
+                .iter()
+                .any(|&j| (i < margin && j > 0.) || (i > margin && j < 0.))
+            {
+                return Err(format!(
+                    "invalid junction current sign for {model} at index {i}"
+                ));
+            }
+            junction.push(currents);
         }
         let table = Table {
             n,

@@ -2,7 +2,7 @@ use crate::normalize::{field, normalize_params, normalized_hash, strings, text};
 use crate::schema::record;
 use crate::store::Store;
 use anyhow::{Result, ensure};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -91,6 +91,47 @@ pub fn check(
 pub fn check_retry(root: &Path, domain: &str, params: &Value, tags: &[String]) -> Result<Value> {
     let store = Store::open(root, false)?;
     check(&store.conn, domain, Some(params), tags, "")
+}
+
+#[doc = "Read-only snapshot for checking many untagged proposals across all domains."]
+pub struct RetryScreen {
+    failed: BTreeSet<String>,
+    rules: Vec<crate::rules::Rule>,
+}
+
+impl RetryScreen {
+    #[doc = "Read failure keys and compile every DEAD rule in one SQLite transaction."]
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let tx = db.transaction()?;
+        let mut failed = BTreeSet::new();
+        let mut runs = tx.prepare("SELECT params_hash, verdict FROM runs")?;
+        let mut rows = runs.query([])?;
+        while let Some(row) = rows.next()? {
+            if crate::schema::failed(&row.get::<_, String>(1)?) {
+                failed.insert(row.get(0)?);
+            }
+        }
+        let mut rules = vec![];
+        let mut cards = tx.prepare("SELECT measured_json FROM cards WHERE kind='DEAD'")?;
+        for measured in cards.query_map([], |row| row.get::<_, String>(0))? {
+            let data: Value = serde_json::from_str(&measured?)?;
+            ensure!(
+                data.is_object(),
+                "expected DEAD measurements to be an object"
+            );
+            rules.extend(crate::rules::parse(&data)?);
+        }
+        Ok(Self { failed, rules })
+    }
+
+    #[doc = "Block a previous failure or a match against any DEAD rule."]
+    pub fn blocked(&self, params: &Value) -> Result<bool> {
+        ensure!(params.is_object(), "params must be an object");
+        let clean = normalize_params(params)?;
+        Ok(self.rules.iter().any(|rule| rule.matches(&clean))
+            || (!self.failed.is_empty() && self.failed.contains(&normalized_hash(&clean)?)))
+    }
 }
 
 pub fn brief(result: &Value, domain: &str) -> String {

@@ -171,8 +171,14 @@ fn deck(o: &Run) -> String {
     text
 }
 
+fn ngspice(root: &Path) -> Command {
+    let mut cmd = Command::new(root.join("ngspice"));
+    cmd.env("OMP_NUM_THREADS", "1").env("OMP_THREAD_LIMIT", "1");
+    cmd
+}
+
 fn verify(root: &Path, asap: bool) -> Result<()> {
-    let version = Command::new(root.join("ngspice"))
+    let version = ngspice(root)
         .arg("--version")
         .output()
         .map_err(|e| format!("ngspice: {e}"))?;
@@ -228,7 +234,7 @@ pub fn simulate(o: &Run) -> Result<(Vec<u8>, f64)> {
     fs::create_dir(&run).map_err(|e| e.to_string())?;
     fs::write(run.join("run.cir"), deck(o)).map_err(|e| e.to_string())?;
     let start = Instant::now();
-    let out = Command::new(o.root.join("ngspice"))
+    let out = ngspice(&o.root)
         .args(["-n", "-b", "run.cir"])
         .current_dir(&run)
         .output()

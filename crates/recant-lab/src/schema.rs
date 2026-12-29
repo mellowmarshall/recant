@@ -271,7 +271,7 @@ fn card(raw: &Value) -> Result<Value> {
         "validity_bounds",
         "thread_link",
     ] {
-        v[k] = text(raw, k).into();
+        v[k] = scalar_text(raw, k)?.into();
     }
     Ok(v)
 }

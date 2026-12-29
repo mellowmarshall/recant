@@ -19,7 +19,9 @@ fn main() -> std::process::ExitCode {
   --asta FILE            export a live single-tile characterization
 
 recant-pss discover WORKSPACE fredkin|xor|weak|external [--deck FILE]
-  --lab FILE             lab.db with DEAD cards (default WORKSPACE/lab.db)
+  --lab-root DIR         check DIR/lab.db for failed runs and DEAD rules
+  --lab FILE             specify the database file directly
+  Always excludes deep unshifted troughs. Uses WORKSPACE/lab.db if present.
   --budget N --top K     distinct proposals and live global finalists (64, 4)
   --steps N              screening steps per clock (192)
   --intervals N          BSIM intervals per 2 V (48, minimum 64 for weak SS)

@@ -258,3 +258,77 @@ fn missing_store_meta_explains_recovery_and_init_replays_offsets() {
     offsets(root);
     gate(root, &json!({"vb":0}), true);
 }
+
+#[test]
+fn standalone_cards_need_both_flags_even_with_a_readable_database() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().join("seed");
+    seed(&base);
+    for setup in ["init", "log-run", "no-tables", "other-card"] {
+        for flags in 0..=BOTH {
+            let root = tmp.path().join(format!("{setup}-{flags}"));
+            let card = root.join("cards/D.json");
+            write(&card, fs::read(base.join("cards/D.json")).unwrap());
+            match setup {
+                "init" => {
+                    run(&root, &["init"]);
+                }
+                "log-run" => {
+                    log(&root, "unrelated", "PASS", &json!({}));
+                }
+                "no-tables" => {
+                    db(&root).execute_batch("PRAGMA user_version=1").unwrap();
+                    for name in &FILES[1..4] {
+                        write(root.join(name), "");
+                    }
+                }
+                "other-card" => {
+                    run(
+                        &root,
+                        &[
+                            "log-card",
+                            "--card-id",
+                            "K",
+                            "--kind",
+                            "HYP",
+                            "--domain",
+                            "simulation",
+                            "--title",
+                            "Clock",
+                            "--summary",
+                            "Check clocks",
+                        ],
+                    );
+                }
+                _ => unreachable!(),
+            }
+            let before = snapshot(&root);
+            if flags == BOTH {
+                run(&root, &args(flags));
+                assert!(!card.exists());
+                offsets(&root);
+            } else {
+                let error = rejects(&root, &args(flags));
+                assert!(error.contains("--allow-missing") && error.contains("--allow-shrink"));
+                assert_eq!(snapshot(&root), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn init_discards_orphaned_sidecars_only_after_checking_empty_mirrors() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let files = ["lab.db-wal", "lab.db-shm", "lab.db-journal"].map(|name| root.join(name));
+    for path in &files {
+        write(path, "orphaned");
+    }
+    write(root.join("lab_runs.jsonl"), "populated");
+    rejects(root, &["init"]);
+    assert!(files.iter().all(|p| p.exists()));
+    write(root.join("lab_runs.jsonl"), "");
+    run(root, &["init"]);
+    assert!(files.iter().all(|p| !p.exists()));
+    offsets(root);
+}

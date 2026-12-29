@@ -168,7 +168,7 @@ pub fn compare(o: &Run, r: &Orbit, g: &Reference) -> Result<Parity> {
     if c.mos.iter().any(|m| m.weak)
         && !(s.weak > 0.
             && relative(e.weak, s.weak).abs() <= 1.
-            && (c.low == 0. || relative(e.reverse, s.reverse).abs() <= 1.))
+            && (c.low == 0. || (e.reverse - s.reverse).abs() <= 0.01 * s.reverse))
     {
         return Err(format!(
             "weak ground mismatch: {} vs {} J, reverse {} vs {} J",

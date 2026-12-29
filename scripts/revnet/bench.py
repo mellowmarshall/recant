@@ -1,6 +1,8 @@
+import argparse
 import hashlib
+import json
 import math
-import sys
+import statistics
 import time
 import weakref
 from contextlib import nullcontext
@@ -51,6 +53,7 @@ class Attention(nn.Module):
         self.qkv = linear(WIDTH, 3 * WIDTH, bias=False)
         self.out = linear(WIDTH, WIDTH, bias=False)
         self.lifting = lifting
+        self.inverse_error = None
         size = WIDTH // HEADS
         angle = torch.outer(
             torch.arange(LENGTH), 10000 ** (-torch.arange(0, size, 2) / size)
@@ -70,6 +73,16 @@ class Attention(nn.Module):
             x = x - grid(y * self.p, 256)
             y = y + grid(x * self.q, 256)
             x = x - grid(y * self.p, 256)
+            if self.inverse_error is not None:
+                with torch.no_grad():
+                    u = x + grid(y * self.p, 256)
+                    v = y - grid(u * self.q, 256)
+                    u = u + grid(v * self.p, 256)
+                    restored = torch.cat((u * self.flip, v * self.flip), -1)
+                    error = (restored - grid(z, 256)).abs().max().item()
+                    if not math.isfinite(error):
+                        raise RuntimeError("Nonfinite lifting error")
+                    self.inverse_error = max(self.inverse_error, error)
         else:
             x, y = x * self.p - y * self.q, y * self.p + x * self.q
         return torch.cat((x, y), -1)
@@ -129,13 +142,13 @@ class Reconstruct(torch.autograd.Function):
 
 
 class Model(nn.Module):
-    def __init__(self, vocab, kind):
+    def __init__(self, vocab, kind, depth=DEPTH):
         super().__init__()
         self.rev = kind != "baseline"
         linear = {"ternary": BitLinear, "fitted": FittedBitLinear}.get(kind, nn.Linear)
         self.embed = nn.Embedding(vocab, WIDTH)
         self.layers = nn.ModuleList()
-        for _ in range(DEPTH):
+        for _ in range(depth):
             f = nn.Sequential(nn.RMSNorm(WIDTH), Attention(linear, self.rev))
             g = nn.Sequential(
                 nn.RMSNorm(WIDTH),
@@ -187,13 +200,16 @@ class Saved:
         self.live = {}
         self.peak = 0
 
+    def size(self):
+        return sum(size for _, size in self.live.values())
+
     def pack(self, tensor):
         storage = tensor.untyped_storage()
         key = storage.data_ptr()
         if key in self.exclude:
             return tensor.detach()
         self.live.setdefault(key, [0, storage.nbytes()])[0] += 1
-        self.peak = max(self.peak, sum(size for _, size in self.live.values()))
+        self.peak = max(self.peak, self.size())
 
         def release():
             self.live[key][0] -= 1
@@ -210,22 +226,75 @@ def loss(model, batch, **kwargs):
     return F.cross_entropy(logits.flatten(0, 1), batch[:, 1:].flatten())
 
 
-def train(kind, tokens, steps):
-    torch.random.default_generator.manual_seed(SEED)
+def sample(tokens, split, rng):
+    pos = torch.randint(split - LENGTH, (BATCH, 1), generator=rng)
+    return tokens[pos + torch.arange(LENGTH + 1)]
+
+
+def gradients(model, batch):
+    loss(model, batch, cache=True).backward()
+    reference = [p.grad.clone() for p in model.parameters()]
+    model.zero_grad(set_to_none=True)
+    return reference
+
+
+def parity(model, reference):
+    error = 0.0
+    for p, target in zip(model.parameters(), reference, strict=True):
+        torch.testing.assert_close(p.grad, target, atol=1e-6, rtol=0)
+        error = max(error, (p.grad - target).abs().max().item())
+    return error
+
+
+def measure(kind, tokens, seed, depth):
+    torch.random.default_generator.manual_seed(seed)
+    model = Model(int(tokens.max()) + 1, kind, depth)
+    rng = torch.Generator().manual_seed(seed)
+    batch = sample(tokens, len(tokens) * 9 // 10, rng)
+    if model.rev:
+        for f, _ in model.layers:
+            f[1].inverse_error = 0.0
+        reference = gradients(model, batch)
+        inverse = max(f[1].inverse_error for f, _ in model.layers)
+        for f, _ in model.layers:
+            f[1].inverse_error = None
+    saved = Saved(model)
+    with torch.autograd.graph.saved_tensors_hooks(saved.pack, lambda t: t):
+        value = loss(model, batch, probe=model.rev)
+        forward = saved.size()
+        value.backward()
+    if saved.live:
+        raise RuntimeError("Live activations after backward")
+    row = dict(
+        kind=kind, seed=seed, depth=depth, forward_bytes=forward, peak_bytes=saved.peak
+    )
+    if model.rev:
+        row.update(
+            grad_max_abs=parity(model, reference),
+            lifting_max_abs=inverse,
+            reconstruction_max_abs=model.error,
+        )
+    print(row, flush=True)
+    return row
+
+
+def train(kind, tokens, steps, seed):
+    torch.random.default_generator.manual_seed(seed)
     split = len(tokens) * 9 // 10
     valid = tokens[split:].unfold(0, LENGTH + 1, LENGTH)
     model = Model(int(tokens.max()) + 1, kind)
     opt = torch.optim.AdamW(model.parameters(), lr=0.002, betas=(0.9, 0.95))
-    rng = torch.Generator().manual_seed(SEED)
-    print(kind, "parameters", sum(p.numel() for p in model.parameters()))
+    rng = torch.Generator().manual_seed(seed)
+    parameters = sum(p.numel() for p in model.parameters())
+    print(kind, "seed", seed, "parameters", parameters, flush=True)
+    curve = []
+    grad_error = None
     saved = Saved(model)
     elapsed = total = count = 0
     for step in range(1, steps + 1):
-        pos = torch.randint(split - LENGTH, (BATCH, 1), generator=rng)
-        batch = tokens[pos + torch.arange(LENGTH + 1)]
+        batch = sample(tokens, split, rng)
         if model.rev and step == 1:
-            loss(model, batch, cache=True).backward()
-            reference = [p.grad.clone() for p in model.parameters()]
+            reference = gradients(model, batch)
         opt.zero_grad(set_to_none=True)
         opt.param_groups[0]["lr"] = (
             0.002 * min(1, step / 25) * (0.55 + 0.45 * math.cos(math.pi * step / steps))
@@ -242,8 +311,7 @@ def train(kind, tokens, steps):
             value = loss(model, batch, probe=probe)
             value.backward()
         if model.rev and step == 1:
-            for p, target in zip(model.parameters(), reference, strict=True):
-                torch.testing.assert_close(p.grad, target, atol=1e-6, rtol=1e-5)
+            grad_error = parity(model, reference)
             del reference
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
         opt.step()
@@ -258,31 +326,52 @@ def train(kind, tokens, steps):
                 val = sum(
                     loss(model, b).item() * len(b) for b in valid.split(32)
                 ) / len(valid)
-            print(
-                kind,
-                step,
-                "train_mean",
-                total / step,
-                "val",
-                val,
-                "ppl",
-                math.exp(val),
-                "peak_bytes",
-                saved.peak,
-                "max_diff",
-                model.error,
-                "ms",
-                elapsed * 1000 / max(1, count),
-                flush=True,
+            row = dict(
+                step=step,
+                train_mean=total / step,
+                val=val,
+                ppl=math.exp(val),
+                peak_bytes=saved.peak,
+                max_diff=model.error if model.rev else None,
+                ms=elapsed * 1000 / max(1, count),
             )
+            curve.append(row)
+            print(kind, seed, row, flush=True)
+    return dict(
+        kind=kind,
+        seed=seed,
+        parameters=parameters,
+        depth=DEPTH,
+        grad_max_abs=grad_error,
+        curve=curve,
+    )
 
 
 if __name__ == "__main__":
+    kinds = ("baseline", "ternary", "reversible-fp", "fitted")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("input", type=Path)
+    parser.add_argument("steps", nargs="?", type=int, default=STEPS)
+    parser.add_argument("--seeds", nargs="+", type=int, default=[SEED])
+    parser.add_argument(
+        "--depths",
+        nargs="+",
+        type=int,
+        default=[],
+        help="Measure saved activations on the first batch at each depth",
+    )
+    parser.add_argument("--kinds", nargs="+", choices=kinds, default=kinds)
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    if args.steps < 1 or any(d < 1 for d in args.depths):
+        parser.error("Steps and depths must be positive")
+    if len(set(args.seeds)) != len(args.seeds):
+        parser.error("Seeds must be distinct")
     if "+cpu" not in torch.__version__:
         raise RuntimeError("Use a CPU-only build of torch")
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
-    raw = Path(sys.argv[1]).read_bytes()
+    raw = args.input.read_bytes()
     if hashlib.sha256(raw).hexdigest() != DATA:
         raise ValueError(
             "Expected Tiny Shakespeare from karpathy/char-rnn, data/tinyshakespeare/input.txt"
@@ -290,6 +379,42 @@ if __name__ == "__main__":
     vocab = {c: i for i, c in enumerate(sorted(set(raw)))}
     tokens = torch.tensor([vocab[c] for c in raw])
     start = time.perf_counter()
-    for kind in ("baseline", "ternary", "reversible-fp", "fitted"):
-        train(kind, tokens, int(sys.argv[2]) if len(sys.argv) > 2 else STEPS)
-    print("seconds", time.perf_counter() - start)
+    sweep = [
+        measure(kind, tokens, seed, depth)
+        for seed in args.seeds
+        for depth in args.depths
+        for kind in args.kinds
+    ]
+    runs = [
+        train(kind, tokens, args.steps, seed)
+        for seed in args.seeds
+        for kind in args.kinds
+    ]
+    summary = {}
+    for kind in args.kinds:
+        ppl = [r["curve"][-1]["ppl"] for r in runs if r["kind"] == kind]
+        summary[kind] = dict(
+            mean=statistics.mean(ppl),
+            sample_std=statistics.stdev(ppl) if len(ppl) > 1 else None,
+        )
+    print("validation perplexity", summary)
+    seconds = time.perf_counter() - start
+    if args.json:
+        result = dict(
+            data_sha256=DATA,
+            torch=torch.__version__,
+            threads=torch.get_num_threads(),
+            tokens=len(tokens),
+            width=WIDTH,
+            heads=HEADS,
+            length=LENGTH,
+            batch=BATCH,
+            steps=args.steps,
+            seeds=args.seeds,
+            seconds=seconds,
+            validation_ppl=summary,
+            runs=runs,
+            sweep=sweep,
+        )
+        args.json.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    print("seconds", seconds)

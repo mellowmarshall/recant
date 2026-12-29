@@ -108,6 +108,7 @@ layer.v4 = 41/0             # Via4
 layer.m5 = 81/0             # Metal5 (TopMetal 9K)
 layer.fusetop = 75/0        # FuseTop (MIM top plate)
 layer.cap_mk = 117/5        # CAP_MK (MIM recognition marker)
+layer.mim_l_mk = 117/10     # MIM_L_MK (MIM length marker)
 layer.m1_pin = 34/10        # Metal1_Label
 layer.m2_pin = 36/10        # Metal2_Label
 layer.m3_pin = 42/10        # Metal3_Label

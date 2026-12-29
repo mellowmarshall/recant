@@ -42,6 +42,42 @@ pub fn emit_r4lal_spice_testbench(
     reverse: bool,
     seed_bits: &[bool],
 ) -> Result<String, String> {
+    let sub = sanitize_spice_ident(subckt);
+    let dut = SpiceDut {
+        name: &sub,
+        text: &emit_r4lal_spice(net, &sub),
+        klu: true,
+        temp_c: 27.0,
+        reltol: 1e-4,
+    };
+    emit_r4lal_testbench_for_dut(net, &dut, pdk_header, vdd_v, freq_hz, reverse, seed_bits)
+}
+
+#[doc = "Netlist under test for the R4LAL-2W testbench."]
+#[derive(Clone, Copy, Debug)]
+pub struct SpiceDut<'a> {
+    #[doc = "Subcircuit name."]
+    pub name: &'a str,
+    #[doc = "SPICE text defining the subcircuit and `r4lal2w_buf`."]
+    pub text: &'a str,
+    #[doc = "Use the KLU solver; extracted clock-tree meshes need the pivoting default solver instead."]
+    pub klu: bool,
+    #[doc = "Junction temperature in degrees Celsius."]
+    pub temp_c: f64,
+    #[doc = "Relative solver tolerance; the current tolerance is `1e-9` amperes times this."]
+    pub reltol: f64,
+}
+
+#[doc = "Emit the same testbench around a caller-supplied netlist, such as a post-route extracted one with identical ports."]
+pub fn emit_r4lal_testbench_for_dut(
+    net: &R4lalNetlist,
+    dut: &SpiceDut<'_>,
+    pdk_header: &str,
+    vdd_v: f64,
+    freq_hz: f64,
+    reverse: bool,
+    seed_bits: &[bool],
+) -> Result<String, String> {
     if !vdd_v.is_finite() || vdd_v <= 0.0 || !freq_hz.is_finite() || freq_hz <= 0.0 {
         return Err("invalid testbench vdd_v or freq_hz".into());
     }
@@ -56,7 +92,7 @@ pub fn emit_r4lal_spice_testbench(
             seed_bits.len()
         ));
     }
-    let sub = sanitize_spice_ident(subckt);
+    let sub = sanitize_spice_ident(dut.name);
     let period = 1.0 / freq_hz;
     let q = 0.25 * period;
     let t0 = 0.05 * period;
@@ -76,9 +112,15 @@ pub fn emit_r4lal_spice_testbench(
         net.scratch_inputs.len()
     );
     out.push_str(pdk_header);
-    out.push_str(".temp 27\n");
-    out.push_str(".option klu method=gear maxord=2 gmin=1e-14 reltol=1e-4 abstol=1e-13\n\n");
-    out.push_str(&emit_r4lal_spice(net, &sub));
+    let _ = writeln!(out, ".temp {}", dut.temp_c);
+    let solver = if dut.klu { "klu " } else { "" };
+    let _ = writeln!(
+        out,
+        ".option {solver}method=gear maxord=2 gmin=1e-14 reltol={0:e} abstol={1:e}\n",
+        dut.reltol,
+        dut.reltol * 1e-9
+    );
+    out.push_str(dut.text);
     out.push('\n');
 
     let _ = writeln!(

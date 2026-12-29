@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 recant-meter = { path = "../recant-meter" }
+recant-netlist = { path = "../recant-netlist" }
 recant-spice = { path = "../recant-spice" }
 
 [features]
@@ -23,4 +24,9 @@ recant-meter-budgets = { path = "../recant-meter-budgets" }
 [[test]]
 name = "layout"
 path = "tests/layout/main.rs"
+required-features = ["opt-in"]
+
+[[test]]
+name = "r4lal_silicon_live"
+path = "tests/r4lal_silicon_live.rs"
 required-features = ["opt-in"]

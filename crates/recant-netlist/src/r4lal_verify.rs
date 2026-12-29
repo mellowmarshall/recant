@@ -249,6 +249,19 @@ pub(crate) fn verify_zero_garbage(net: &R4lalNetlist) -> Result<(bool, usize), R
     Ok((dirty_count == 0, dirty_count))
 }
 
+#[doc = "`a ∧ b` with one operand order, so swapped Toffoli controls share a node."]
+fn and_in_order(graph: &mut Graph, a: Bit, b: Bit) -> Bit {
+    let key = |bit| match bit {
+        Bit::Const(value) => (0, value),
+        Bit::Node { id, inv } => (id + 1, inv),
+    };
+    if key(b) < key(a) {
+        graph.and(b, a)
+    } else {
+        graph.and(a, b)
+    }
+}
+
 fn prove_scratch_outputs(net: &R4lalNetlist) -> Result<(bool, usize), R4lalError> {
     let mut graph = Graph::default();
     let zero = Bit::Const(false);
@@ -276,20 +289,31 @@ fn prove_scratch_outputs(net: &R4lalNetlist) -> Result<(bool, usize), R4lalError
             R4lalCellKind::Swap => [b, a, zero],
             R4lalCellKind::Cnot => [a, graph.xor(b, a), zero],
             R4lalCellKind::Toffoli => {
-                let enabled = graph.and(a, b);
+                let enabled = and_in_order(&mut graph, a, b);
                 [a, b, graph.xor(c, enabled)]
             }
             R4lalCellKind::CuccaroMaj => {
                 let ab = graph.xor(b, a);
                 let ac = graph.xor(c, a);
-                let carry = graph.and(ab, ac);
+                let carry = and_in_order(&mut graph, ab, ac);
                 [graph.xor(a, carry), ab, ac]
             }
             R4lalCellKind::Fredkin => {
                 let diff = graph.xor(c, b);
-                let toggle = graph.and(a, diff);
+                let toggle = and_in_order(&mut graph, a, diff);
                 let left = graph.xor(b, toggle);
                 [a, left, graph.xor(diff, left)]
+            }
+            R4lalCellKind::CuccaroUma => {
+                let carry = and_in_order(&mut graph, b, c);
+                let first = graph.xor(a, carry);
+                let last = graph.xor(c, first);
+                [first, graph.xor(b, last), last]
+            }
+            R4lalCellKind::Mux => {
+                let diff = graph.xor(c, b);
+                let toggle = and_in_order(&mut graph, a, diff);
+                [a, graph.xor(b, toggle), diff]
             }
         };
         for (&w, bit) in cell.outputs.iter().zip(outputs) {

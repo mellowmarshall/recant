@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::adiabatic::ClockPhase;
+use crate::r4lal_eval::{eval_cell_forward, eval_cell_reverse};
 use crate::r4lal_verify::check_bijective_invariants;
 
 #[doc = "Bijective R4LAL-2W reversible 4-phase standard cell primitive."]
@@ -23,11 +24,15 @@ pub enum R4lalCellKind {
     Fredkin,
     #[doc = "3-bit bijective Cuccaro MAJ `(a, b, c) -> (MAJ(a,b,c), a^b, a^c)` (100 FETs)."]
     CuccaroMaj,
+    #[doc = "3-bit bijective Cuccaro UMA `(m, ab, ac) -> (a, a^b^c, c)` undoing MAJ and writing the sum (100 FETs)."]
+    CuccaroUma,
+    #[doc = "3-bit bijective multiplexer `(s, a, b) -> (s, s?b:a, a^b)` (76 FETs)."]
+    Mux,
 }
 
 impl R4lalCellKind {
     #[doc = "All supported bijective R4LAL-2W standard cell kinds."]
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Buf,
         Self::Inv,
         Self::Swap,
@@ -35,6 +40,8 @@ impl R4lalCellKind {
         Self::Toffoli,
         Self::Fredkin,
         Self::CuccaroMaj,
+        Self::CuccaroUma,
+        Self::Mux,
     ];
 
     #[doc = "Canonical cell name shared across SPICE `.subckt`, Verilog, and A-STA."]
@@ -47,6 +54,8 @@ impl R4lalCellKind {
             Self::Toffoli => "r4lal2w_toffoli",
             Self::Fredkin => "r4lal2w_fredkin",
             Self::CuccaroMaj => "r4lal2w_cuccaro_maj",
+            Self::CuccaroUma => "r4lal2w_cuccaro_uma",
+            Self::Mux => "r4lal2w_mux",
         }
     }
 
@@ -55,7 +64,7 @@ impl R4lalCellKind {
         match self {
             Self::Buf | Self::Inv => 1,
             Self::Swap | Self::Cnot => 2,
-            Self::Toffoli | Self::Fredkin | Self::CuccaroMaj => 3,
+            Self::Toffoli | Self::Fredkin | Self::CuccaroMaj | Self::CuccaroUma | Self::Mux => 3,
         }
     }
 
@@ -72,7 +81,8 @@ impl R4lalCellKind {
             Self::Cnot => 40,
             Self::Toffoli => 60,
             Self::Fredkin => 68,
-            Self::CuccaroMaj => 100,
+            Self::Mux => 76,
+            Self::CuccaroMaj | Self::CuccaroUma => 100,
         }
     }
 }
@@ -209,88 +219,6 @@ impl fmt::Display for R4lalError {
 }
 
 impl std::error::Error for R4lalError {}
-
-fn eval_cell_forward(cell: &R4lalCell, vals: &mut [bool]) {
-    match cell.kind {
-        R4lalCellKind::Buf => vals[cell.outputs[0]] = vals[cell.inputs[0]],
-        R4lalCellKind::Inv => vals[cell.outputs[0]] = !vals[cell.inputs[0]],
-        R4lalCellKind::Swap => {
-            vals[cell.outputs[0]] = vals[cell.inputs[1]];
-            vals[cell.outputs[1]] = vals[cell.inputs[0]];
-        }
-        R4lalCellKind::Cnot => {
-            let c = vals[cell.inputs[0]];
-            let t = vals[cell.inputs[1]];
-            vals[cell.outputs[0]] = c;
-            vals[cell.outputs[1]] = c ^ t;
-        }
-        R4lalCellKind::Toffoli => {
-            let c1 = vals[cell.inputs[0]];
-            let c2 = vals[cell.inputs[1]];
-            let t = vals[cell.inputs[2]];
-            vals[cell.outputs[0]] = c1;
-            vals[cell.outputs[1]] = c2;
-            vals[cell.outputs[2]] = t ^ (c1 && c2);
-        }
-        R4lalCellKind::Fredkin => {
-            let c = vals[cell.inputs[0]];
-            let a = vals[cell.inputs[1]];
-            let b = vals[cell.inputs[2]];
-            vals[cell.outputs[0]] = c;
-            vals[cell.outputs[1]] = if c { b } else { a };
-            vals[cell.outputs[2]] = if c { a } else { b };
-        }
-        R4lalCellKind::CuccaroMaj => {
-            let a = vals[cell.inputs[0]];
-            let b = vals[cell.inputs[1]];
-            let c = vals[cell.inputs[2]];
-            vals[cell.outputs[0]] = (a && b) || (a && c) || (b && c);
-            vals[cell.outputs[1]] = a ^ b;
-            vals[cell.outputs[2]] = a ^ c;
-        }
-    }
-}
-
-fn eval_cell_reverse(cell: &R4lalCell, vals: &mut [bool]) {
-    match cell.kind {
-        R4lalCellKind::Buf => vals[cell.inputs[0]] = vals[cell.outputs[0]],
-        R4lalCellKind::Inv => vals[cell.inputs[0]] = !vals[cell.outputs[0]],
-        R4lalCellKind::Swap => {
-            vals[cell.inputs[0]] = vals[cell.outputs[1]];
-            vals[cell.inputs[1]] = vals[cell.outputs[0]];
-        }
-        R4lalCellKind::Cnot => {
-            let c = vals[cell.outputs[0]];
-            let to = vals[cell.outputs[1]];
-            vals[cell.inputs[0]] = c;
-            vals[cell.inputs[1]] = c ^ to;
-        }
-        R4lalCellKind::Toffoli => {
-            let c1 = vals[cell.outputs[0]];
-            let c2 = vals[cell.outputs[1]];
-            let to = vals[cell.outputs[2]];
-            vals[cell.inputs[0]] = c1;
-            vals[cell.inputs[1]] = c2;
-            vals[cell.inputs[2]] = to ^ (c1 && c2);
-        }
-        R4lalCellKind::Fredkin => {
-            let c = vals[cell.outputs[0]];
-            let ao = vals[cell.outputs[1]];
-            let bo = vals[cell.outputs[2]];
-            vals[cell.inputs[0]] = c;
-            vals[cell.inputs[1]] = if c { bo } else { ao };
-            vals[cell.inputs[2]] = if c { ao } else { bo };
-        }
-        R4lalCellKind::CuccaroMaj => {
-            let maj = vals[cell.outputs[0]];
-            let ab = vals[cell.outputs[1]];
-            let ac = vals[cell.outputs[2]];
-            vals[cell.inputs[0]] = maj ^ (ab && ac);
-            vals[cell.inputs[1]] = maj ^ (ab && !ac);
-            vals[cell.inputs[2]] = maj ^ (!ab && ac);
-        }
-    }
-}
 
 impl R4lalNetlist {
     #[doc = "Terminal pipeline stage index where all primary outputs are valid."]

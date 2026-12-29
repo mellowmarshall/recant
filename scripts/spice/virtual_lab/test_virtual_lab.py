@@ -207,6 +207,38 @@ class CacheTests(Folder, unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy is not installed")
+class CalibrationGateTests(Folder, unittest.TestCase):
+    def tuned(self, residual_pct=0.003, **changes):
+        from virtual_lab.campaign import tuned
+        from virtual_lab.energy import closes, judge
+        from virtual_lab.engine import Paths
+        from virtual_lab.schedule import store
+
+        paths = Paths(self.folder, self.folder, self.folder, self.folder)
+        ports = [{"C_pF": c} for c in (116.0, 104.0, 105.0, 94.0)]
+        book = {"residual_pct": residual_pct, "residual_bat_pct": residual_pct}
+        result = {"tag": "cal_std_TT", "ports": ports, "energy": book}
+        judge(result, logic=True, energy=closes(book))
+        judge(result, calibration=all(p["C_pF"] > 0 for p in ports))
+        store(paths, {**result, **changes})
+        return tuned(paths, "TT", "std")
+
+    def test_only_a_complete_pass_is_accepted(self):
+        self.assertEqual(self.tuned(), ((0.0, 12.0, 11.0, 22.0), 116.0))
+        with self.assertRaisesRegex(SystemExit, "'passed', 'energy'"):
+            self.tuned(residual_pct=0.3018)
+        calibrated = {"calibration": True}
+        for changes in (
+            {"passed": False},
+            {"passed": None},
+            {"verdicts": calibrated},
+            {"verdicts": {}},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                self.tuned(**changes)
+
+
+@unittest.skipIf(np is None, "numpy is not installed")
 class LedgerGateTests(Folder, unittest.TestCase):
     def book(self, trace, net, a, b):
         from virtual_lab.energy import residual_pct

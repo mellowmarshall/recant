@@ -25,6 +25,7 @@ DIR_BIAS = {"vdd": 1.90, "pump": 13, "release": 2, "crossbar": True}
 FIXED = {"park": True, "star_drive_ohm": 10.0, "star_release_s": 1.0e-6}
 AS_DRAWN = {"park": False, "star_drive_ohm": 0.0, "star_release_s": 0.0}
 LOAD_DELAY_S = 0.254e-6
+CAL_CHECKS = ("calibration", "logic", "energy")
 
 
 def aligned_enable(freq, ramp_s=5.0e-6):
@@ -47,9 +48,15 @@ def calibration(corner, extra, tag):
 
 
 def tuned(paths, corner, tag):
-    result = load(paths, f"cal_{tag}_{corner}")
-    if not result or not result.get("verdicts", {}).get("calibration"):
-        raise SystemExit(f"run the calibration for {tag} {corner} first")
+    result = load(paths, f"cal_{tag}_{corner}") or {}
+    verdicts = result.get("verdicts", {})
+    checks = {
+        "passed": result.get("passed"),
+        **{k: verdicts.get(k) for k in CAL_CHECKS},
+    }
+    failed = [name for name, ok in checks.items() if ok is not True]
+    if failed:
+        raise SystemExit(f"no valid calibration for {tag} {corner}: {failed}")
     load_pf = [p["C_pF"] for p in result["ports"]]
     return tuple(round(max(load_pf) - c, 3) for c in load_pf), max(load_pf)
 

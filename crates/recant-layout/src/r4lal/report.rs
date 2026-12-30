@@ -25,14 +25,16 @@ impl SiliconBuild {
             })
             .collect();
         format!(
-            "{{\n  \"schema_version\": \"{REPORT_SCHEMA}\",\n  \"name\": \"{}\",\n  \"width_um\": {:.3},\n  \"height_um\": {:.3},\n  \"logic_cells\": {},\n  \"placed_cells\": {},\n  \"stages\": {},\n  \"transistors\": {},\n  \"mim_caps\": {},\n  \"drc_violations\": {},\n  \"extraction_issues\": {},\n  \"nets\": {},\n  \"pins\": {},\n  \"opens\": {},\n  \"shorts\": {},\n  \"lvs_match\": {},\n  \"asta_passed\": {},\n  \"clock\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"schema_version\": \"{REPORT_SCHEMA}\",\n  \"name\": \"{}\",\n  \"width_um\": {:.3},\n  \"height_um\": {:.3},\n  \"useful_logic_ops\": {},\n  \"logic_cells\": {},\n  \"placed_cells\": {},\n  \"stages\": {},\n  \"transistors\": {},\n  \"worst_rail_cap_f\": {:.6e},\n  \"mim_caps\": {},\n  \"drc_violations\": {},\n  \"extraction_issues\": {},\n  \"nets\": {},\n  \"pins\": {},\n  \"opens\": {},\n  \"shorts\": {},\n  \"lvs_match\": {},\n  \"asta_passed\": {},\n  \"clock\": [\n{}\n  ]\n}}\n",
             self.net.name,
             self.width_um,
             self.height_um,
+            self.net.metrics.useful_logic_ops,
             self.net.metrics.cell_count,
             self.placed_cells,
             self.net.terminal_stage(),
             c.transistors,
+            self.worst_rail_cap_f,
             c.mim_caps,
             c.drc.len(),
             c.issues.len(),

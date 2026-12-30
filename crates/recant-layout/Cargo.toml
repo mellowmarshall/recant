@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 recant-meter = { path = "../recant-meter" }
 recant-netlist = { path = "../recant-netlist" }
+recant-onnx = { path = "../recant-onnx" }
 recant-spice = { path = "../recant-spice" }
 
 [features]

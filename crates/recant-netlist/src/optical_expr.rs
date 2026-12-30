@@ -98,8 +98,14 @@ impl RevBuilder {
                     BinOp::Or => a.iter().zip(&b).map(|(x, y)| g.or(*x, *y)).collect(),
                     BinOp::Eq => prefix::equal(g, &a, &b),
                     BinOp::Lt => prefix::less_than(g, &a, &b),
-                    BinOp::Mul
-                    | BinOp::Shl
+                    BinOp::Mul => {
+                        let prod = prefix::mul(g, &a, &b);
+                        if g.nodes.len() > MAX_NODES {
+                            return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
+                        }
+                        prod
+                    }
+                    BinOp::Shl
                     | BinOp::Shr
                     | BinOp::Sar
                     | BinOp::Div
@@ -350,6 +356,31 @@ impl RevBuilder {
                 }
                 UpdateOp::Add => self.emit_add_inplace(&src_wires, dst_wires),
                 UpdateOp::Sub => self.emit_sub_inplace(&src_wires, dst_wires),
+                UpdateOp::Rotl | UpdateOp::Rotr => unreachable!(),
+            };
+        }
+        if let Expr::Shift(ShiftOp::Left, inner, shift) = e
+            && let Expr::Val(v) = inner.as_ref()
+        {
+            let k = *shift as usize;
+            if k >= self.width {
+                return Ok(());
+            }
+            let src_wires = env
+                .get(*v)
+                .ok_or_else(|| format!("{v:?} not live"))?
+                .to_vec();
+            let src_slice = &src_wires[..self.width - k];
+            let dst_slice = &dst_wires[k..];
+            return match op {
+                UpdateOp::Xor => {
+                    for (&s, &d) in src_slice.iter().zip(dst_slice) {
+                        self.emit_cnot(s, d)?;
+                    }
+                    Ok(())
+                }
+                UpdateOp::Add => self.emit_add_inplace(src_slice, dst_slice),
+                UpdateOp::Sub => self.emit_sub_inplace(src_slice, dst_slice),
                 UpdateOp::Rotl | UpdateOp::Rotr => unreachable!(),
             };
         }

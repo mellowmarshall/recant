@@ -451,6 +451,7 @@ dependencies = [
  "recant-meter",
  "recant-meter-budgets",
  "recant-netlist",
+ "recant-onnx",
  "recant-spice",
 ]
 

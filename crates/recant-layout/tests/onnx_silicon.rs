@@ -9,10 +9,12 @@ use recant_layout::r4lal::signoff::SignoffSetup;
 use recant_netlist::asta_char::{ProcessCorner, TechNode};
 use recant_netlist::asta_report::asta_to_json;
 use recant_netlist::asta_types::AstaConfig;
+use recant_netlist::optical_synth::synthesize_module;
+use recant_netlist::r4lal_lower::{lower_rc_source_r4lal, lower_rev_circuit_r4lal};
 use recant_onnx::linear;
 use recant_onnx::proto;
 use recant_onnx::revnet;
-use recant_onnx::silicon::{SiliconOptions, WeightRegime};
+use recant_onnx::silicon::{SiliconLowering, SiliconOptions, SiliconOverflow, WeightRegime};
 use recant_onnx::tensor::{FLOAT, INT8, INT64};
 
 #[derive(Clone)]
@@ -166,6 +168,7 @@ fn build_model(inputs: Vec<Raw>, outputs: Vec<Raw>, inits: Vec<Raw>, nodes: Vec<
     for n in nodes {
         gf.push((1, n));
     }
+    gf.push((2, text("recant_silicon_graph")));
     for t in inits {
         gf.push((5, t));
     }
@@ -175,7 +178,7 @@ fn build_model(inputs: Vec<Raw>, outputs: Vec<Raw>, inits: Vec<Raw>, nodes: Vec<
     for o in outputs {
         gf.push((12, o));
     }
-    let opset = Raw::B(encode(&[(1, text("")), (2, Raw::V(13))]));
+    let opset = Raw::B(encode(&[(1, text("")), (2, Raw::V(14))]));
     encode(&[(1, Raw::V(8)), (7, Raw::B(encode(&gf))), (8, opset)])
 }
 
@@ -201,7 +204,55 @@ fn qlinear_proj_onnx(k: usize, n: usize, weights_col_major: &[i8]) -> Vec<u8> {
     )
 }
 
-fn revnet_block_onnx(d: usize, wf_row_major: &[i8], wg_row_major: &[i8], relu_g: bool) -> Vec<u8> {
+fn qdq_relu_onnx(w: i8) -> Vec<u8> {
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    add_qdq(&mut nodes, &mut inits, "qx", ("x", "xq"), (0.5, 0), true);
+    add_qdq(&mut nodes, &mut inits, "dqx", ("xq", "xf"), (0.5, 0), false);
+    inits.push(tensor_i8("wq", &[1, 1], &[w]));
+    add_qdq(&mut nodes, &mut inits, "dqw", ("wq", "wf"), (1.0, 0), false);
+    nodes.push(node(
+        "Gemm",
+        "gemm0",
+        &["xf", "wf"],
+        &["gf"],
+        vec![
+            attr_f("alpha", 1.0),
+            attr_f("beta", 1.0),
+            attr_i("transB", 1),
+        ],
+    ));
+    nodes.push(node("Relu", "relu0", &["gf"], &["rf"], vec![]));
+    add_qdq(
+        &mut nodes,
+        &mut inits,
+        "qy",
+        ("rf", "yq"),
+        (0.5, -128),
+        true,
+    );
+    add_qdq(
+        &mut nodes,
+        &mut inits,
+        "dqy",
+        ("yq", "y"),
+        (0.5, -128),
+        false,
+    );
+    build_model(
+        vec![value_info("x", FLOAT, &[1, 1])],
+        vec![value_info("y", FLOAT, &[1, 1])],
+        inits,
+        nodes,
+    )
+}
+
+fn revnet_block_onnx(
+    d: usize,
+    wf_row_major: &[i8],
+    wg_row_major: &[i8],
+    wg2_row_major: Option<&[i8]>,
+) -> Vec<u8> {
     let mut inits = Vec::new();
     let mut nodes = Vec::new();
     let total = (2 * d) as i64;
@@ -253,7 +304,7 @@ fn revnet_block_onnx(d: usize, wf_row_major: &[i8], wg_row_major: &[i8], relu_g:
         (0.5, 0),
         false,
     );
-    let g_out = if relu_g {
+    let g_out = if let Some(wg2) = wg2_row_major {
         inits.push(tensor_i8("wg1", &[d as i64, d as i64], wg_row_major));
         add_qdq(
             &mut nodes,
@@ -291,7 +342,7 @@ fn revnet_block_onnx(d: usize, wf_row_major: &[i8], wg_row_major: &[i8], relu_g:
             (0.5, -128),
             false,
         );
-        inits.push(tensor_i8("wg2", &[d as i64, d as i64], wf_row_major));
+        inits.push(tensor_i8("wg2", &[d as i64, d as i64], wg2));
         add_qdq(
             &mut nodes,
             &mut inits,
@@ -408,7 +459,7 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn onnx_projections_w158_w2_w4_compile_to_clean_gf180_gdsii_and_prove_silicon_savings() {
+fn onnx_projections_w158_shift_add_csd_and_mul_compile_to_clean_gf180_gdsii() {
     let lib = CellLibrary::builtin().unwrap();
     let setup = SignoffSetup::measured().unwrap();
     let w158_4 = [1i8, -1, 0, -1, 1, 1];
@@ -419,27 +470,46 @@ fn onnx_projections_w158_w2_w4_compile_to_clean_gf180_gdsii_and_prove_silicon_sa
     let w4_8 = [3i8, -5, 0, 6];
 
     let mut builds = Vec::new();
-    for (name, w4_mat, w8_mat, want_regime) in [
+    for (name, w4_mat, w8_mat, lowering, want_regime) in [
         (
             "proj_w158",
             &w158_4[..],
             &w158_8[..],
+            SiliconLowering::Csd,
             WeightRegime::TernaryW158,
         ),
-        ("proj_w2", &w2_4[..], &w2_8[..], WeightRegime::ShiftAddW2),
-        ("proj_w4", &w4_4[..], &w4_8[..], WeightRegime::General),
+        (
+            "proj_pow2",
+            &w2_4[..],
+            &w2_8[..],
+            SiliconLowering::Csd,
+            WeightRegime::ShiftAddPow2,
+        ),
+        (
+            "proj_w4_csd",
+            &w4_4[..],
+            &w4_8[..],
+            SiliconLowering::Csd,
+            WeightRegime::GeneralCsd,
+        ),
+        (
+            "proj_w4_mul",
+            &w4_4[..],
+            &w4_8[..],
+            SiliconLowering::GeneralMul,
+            WeightRegime::GeneralMul,
+        ),
     ] {
         let bytes4 = qlinear_proj_onnx(3, 2, w4_mat);
-        let (prog, build) = compile_onnx(
-            &format!("{name}_w4"),
-            &bytes4,
-            SiliconOptions::new(4),
-            &[],
-            lib,
-            &setup,
-        )
-        .unwrap();
+        let opts4 = SiliconOptions::new(4)
+            .with_lowering(lowering)
+            .with_overflow(SiliconOverflow::ModularWrap);
+        let (prog, build) =
+            compile_onnx(&format!("{name}_w4"), &bytes4, opts4, &[], lib, &setup).unwrap();
         assert_eq!(prog.stats.classify_regime(), want_regime);
+        assert_eq!(build.arithmetic, "modular_wrap");
+        assert!(build.to_json().contains("\"arithmetic\": \"modular_wrap\""));
+        assert!(asta_to_json(&build.asta).contains("\"arithmetic\":\"modular_wrap\""));
         assert_clean_signoff(&build);
         assert!(build.worst_rail_cap_f > 0.0);
 
@@ -456,15 +526,11 @@ fn onnx_projections_w158_w2_w4_compile_to_clean_gf180_gdsii_and_prove_silicon_sa
 
         let bytes8 = qlinear_proj_onnx(2, 2, w8_mat);
         let layers8 = linear::parse(&proto::model(&bytes8).unwrap()).unwrap();
-        let (prog8, build8) = compile_onnx(
-            &format!("{name}_w8"),
-            &bytes8,
-            SiliconOptions::new(8),
-            &[],
-            lib,
-            &setup,
-        )
-        .unwrap();
+        let opts8 = SiliconOptions::new(8)
+            .with_lowering(lowering)
+            .with_overflow(SiliconOverflow::ModularWrap);
+        let (prog8, build8) =
+            compile_onnx(&format!("{name}_w8"), &bytes8, opts8, &[], lib, &setup).unwrap();
         assert_eq!(prog8.stats.classify_regime(), want_regime);
         assert_clean_signoff(&build8);
         for x in [[0i32, 0], [3, -2], [-5, 6], [7, -4], [-11, 9]] {
@@ -481,27 +547,155 @@ fn onnx_projections_w158_w2_w4_compile_to_clean_gf180_gdsii_and_prove_silicon_sa
         builds.push((build, build8));
     }
 
-    let ((b158_4, b158_8), (b2_4, b2_8), (b4_4, b4_8)) = (&builds[0], &builds[1], &builds[2]);
+    let ((b158_4, b158_8), (b2_4, b2_8), (bcsd_4, bcsd_8), (bmul_4, bmul_8)) =
+        (&builds[0], &builds[1], &builds[2], &builds[3]);
     let area = |b: &SiliconBuild| b.width_um * b.height_um;
-    for (label, t, s, g) in [("w=4", b158_4, b2_4, b4_4), ("w=8", b158_8, b2_8, b4_8)] {
+    for (label, t, s, csd, mul) in [
+        ("w=4", b158_4, b2_4, bcsd_4, bmul_4),
+        ("w=8", b158_8, b2_8, bcsd_8, bmul_8),
+    ] {
         assert!(
-            t.net.metrics.transistor_count < g.net.metrics.transistor_count,
+            csd.net.metrics.transistor_count < mul.net.metrics.transistor_count,
+            "{label}: CSD must beat GeneralMul"
+        );
+        assert!(area(csd) < area(mul), "{label}: CSD area must beat Mul");
+        assert!(
+            t.net.metrics.transistor_count < csd.net.metrics.transistor_count,
             "{label}"
         );
         assert!(
-            s.net.metrics.transistor_count < g.net.metrics.transistor_count,
+            s.net.metrics.transistor_count < csd.net.metrics.transistor_count,
             "{label}"
+        );
+        assert!(area(t) < area(csd), "{label}");
+        assert!(area(s) < area(csd), "{label}");
+    }
+}
+
+#[test]
+fn onnx_exact_mode_gdsii_and_dirty_scratch_verdict_gate() {
+    let lib = CellLibrary::builtin().unwrap();
+    let setup = SignoffSetup::measured().unwrap();
+    let bytes = qdq_relu_onnx(2);
+
+    assert!(compile_onnx("relu_w8", &bytes, SiliconOptions::new(8), &[], lib, &setup).is_err());
+
+    let (prog9, mut build9) = compile_onnx(
+        "relu_exact_w9",
+        &bytes,
+        SiliconOptions::new(9),
+        &[],
+        lib,
+        &setup,
+    )
+    .unwrap();
+    assert_eq!(prog9.overflow, SiliconOverflow::Exact);
+    assert_eq!(build9.arithmetic, "exact_no_overflow");
+    assert!(
+        build9
+            .to_json()
+            .contains("\"arithmetic\": \"exact_no_overflow\"")
+    );
+    assert!(asta_to_json(&build9.asta).contains("\"arithmetic\":\"exact_no_overflow\""));
+    assert_clean_signoff(&build9);
+
+    let got = build9.net.simulate(&[100, 0, 0]).unwrap();
+    assert_eq!(got[1], 72);
+    assert_eq!(build9.net.simulate_reverse(&got).unwrap(), vec![100, 0, 0]);
+
+    build9.net.zero_garbage = false;
+    build9.net.dirty_scratch_bits = 1;
+    let verdict_err = build9.verdict().unwrap_err();
+    assert!(verdict_err.contains("dirty scratch"), "{verdict_err}");
+}
+
+#[test]
+fn onnx_revffn_and_randomized_graphs_preserve_useful_ops_and_zero_garbage() {
+    let ffn_cases = [
+        (
+            "revffn_relu_w158_b4",
+            4usize,
+            revnet_block_onnx(2, &[1, 0, -1, 1], &[1, -1, 0, 1], Some(&[1, 0, -1, 1])),
+        ),
+        (
+            "revffn_relu_w158_b8",
+            8usize,
+            revnet_block_onnx(2, &[1, 0, -1, 1], &[1, -1, 0, 1], Some(&[1, 0, -1, 1])),
+        ),
+        (
+            "revffn_relu_w2_b8",
+            8usize,
+            revnet_block_onnx(2, &[2, 0, -1, 2], &[2, -1, 0, 2], Some(&[1, 0, -2, 2])),
+        ),
+    ];
+    for (name, width, bytes) in ffn_cases {
+        let prog = recant_onnx::silicon::import(
+            &bytes,
+            SiliconOptions::new(width).with_overflow(SiliconOverflow::ModularWrap),
+        )
+        .unwrap();
+        let zero: Vec<&str> = prog.zero_vars.iter().map(String::as_str).collect();
+        let (m, staged) = lower_rc_source_r4lal(name, &prog.source, width, &zero).unwrap();
+        let direct = synthesize_module(&m, width, &prog.zero_indices()).unwrap();
+        let direct_net = lower_rev_circuit_r4lal(&direct, name).unwrap();
+        assert!(
+            staged.zero_garbage && staged.dirty_scratch_bits == 0,
+            "{name} clean netlist must prove zero_garbage"
         );
         assert!(
-            t.net.metrics.cell_count < g.net.metrics.cell_count,
-            "{label}"
+            staged.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops,
+            "{name}: staged ops {} > direct ops {}",
+            staged.metrics.useful_logic_ops,
+            direct_net.metrics.useful_logic_ops
         );
+    }
+
+    let mut seed = 0x5eed_cafe_1234_5678u64;
+    let mut next_w = |range: i8| -> i8 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let span = i32::from(range) * 2 + 1;
+        (((seed >> 33) as i32).rem_euclid(span) - i32::from(range)) as i8
+    };
+    for case in 0..120usize {
+        let wf = [next_w(7), next_w(7), next_w(7), next_w(7)];
+        let wg1 = [next_w(7), next_w(7), next_w(7), next_w(7)];
+        let wg2 = [next_w(3), next_w(3), next_w(3), next_w(3)];
+        let use_relu = case % 2 == 0;
+        let width = if case % 3 == 0 { 8 } else { 4 };
+        let bytes = if case % 4 == 0 {
+            qlinear_proj_onnx(3, 2, &[wf[0], wf[1], wf[2], wg1[0], wg1[1], wg1[2]])
+        } else {
+            revnet_block_onnx(2, &wf, &wg1, use_relu.then_some(&wg2[..]))
+        };
+        let lowering = if case % 5 == 0 {
+            SiliconLowering::GeneralMul
+        } else {
+            SiliconLowering::Csd
+        };
+        let prog = recant_onnx::silicon::import(
+            &bytes,
+            SiliconOptions::new(width)
+                .with_lowering(lowering)
+                .with_overflow(SiliconOverflow::ModularWrap),
+        )
+        .unwrap();
+        let zero: Vec<&str> = prog.zero_vars.iter().map(String::as_str).collect();
+        let tag = format!("rand_{case}_w{width}");
+        let (m, staged) = lower_rc_source_r4lal(&tag, &prog.source, width, &zero).unwrap();
         assert!(
-            s.net.metrics.cell_count < g.net.metrics.cell_count,
-            "{label}"
+            staged.zero_garbage && staged.dirty_scratch_bits == 0,
+            "{tag} reported dirty scratch ({})",
+            staged.dirty_scratch_bits
         );
-        assert!(area(t) < area(g), "{label}: {} vs {}", area(t), area(g));
-        assert!(area(s) < area(g), "{label}: {} vs {}", area(s), area(g));
+        let direct = synthesize_module(&m, width, &prog.zero_indices()).unwrap();
+        if let Ok(direct_net) = lower_rev_circuit_r4lal(&direct, &tag) {
+            assert!(
+                staged.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops,
+                "{tag}: staged ops {} > direct ops {}",
+                staged.metrics.useful_logic_ops,
+                direct_net.metrics.useful_logic_ops
+            );
+        }
     }
 }
 
@@ -509,17 +703,10 @@ fn onnx_projections_w158_w2_w4_compile_to_clean_gf180_gdsii_and_prove_silicon_sa
 fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_determinism() {
     let lib = CellLibrary::builtin().unwrap();
     let setup = SignoffSetup::measured().unwrap();
-    let bytes = revnet_block_onnx(2, &[1, -1, 0, 1], &[-1, 0, 1, -1], false);
+    let bytes = revnet_block_onnx(2, &[1, -1, 0, 1], &[-1, 0, 1, -1], None);
     let net = revnet::parse(&proto::model(&bytes).unwrap()).unwrap();
-    let (prog, b1) = compile_onnx(
-        "revnet_w158",
-        &bytes,
-        SiliconOptions::new(4),
-        &[],
-        lib,
-        &setup,
-    )
-    .unwrap();
+    let opts4 = SiliconOptions::new(4).with_overflow(SiliconOverflow::ModularWrap);
+    let (prog, b1) = compile_onnx("revnet_w158", &bytes, opts4, &[], lib, &setup).unwrap();
     assert_eq!(prog.stats.classify_regime(), WeightRegime::TernaryW158);
     assert_eq!(prog.stats.mul_taps, 0);
     assert_clean_signoff(&b1);
@@ -536,15 +723,7 @@ fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_deter
         }
     }
 
-    let (_, b2) = compile_onnx(
-        "revnet_w158",
-        &bytes,
-        SiliconOptions::new(4),
-        &[],
-        lib,
-        &setup,
-    )
-    .unwrap();
+    let (_, b2) = compile_onnx("revnet_w158", &bytes, opts4, &[], lib, &setup).unwrap();
     assert_eq!(b1.gds, b2.gds, "GDSII determinism");
     assert_eq!(b1.spice, b2.spice, "SPICE determinism");
     assert_eq!(
@@ -553,16 +732,9 @@ fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_deter
         "A-STA determinism"
     );
 
-    let relu_bytes = revnet_block_onnx(2, &[1, 0, -1, 1], &[1, -1, 0, 1], true);
-    let (prog_r, br) = compile_onnx(
-        "revnet_relu_w158",
-        &relu_bytes,
-        SiliconOptions::new(4),
-        &[],
-        lib,
-        &setup,
-    )
-    .unwrap();
+    let relu_bytes = revnet_block_onnx(2, &[1, 0, -1, 1], &[1, -1, 0, 1], Some(&[1, 0, -1, 1]));
+    let (prog_r, br) =
+        compile_onnx("revnet_relu_w158", &relu_bytes, opts4, &[], lib, &setup).unwrap();
     assert_eq!(prog_r.stats.mul_taps, 0);
     assert_eq!(prog_r.stats.relu_ops, 2);
     assert_clean_signoff(&br);
@@ -580,15 +752,8 @@ fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_deter
         assert_eq!(br.net.simulate_reverse(&got).unwrap(), st);
     }
 
-    let (prog8, b8) = compile_onnx(
-        "revnet_w158_b8",
-        &bytes,
-        SiliconOptions::new(8),
-        &[],
-        lib,
-        &setup,
-    )
-    .unwrap();
+    let opts8 = SiliconOptions::new(8).with_overflow(SiliconOverflow::ModularWrap);
+    let (prog8, b8) = compile_onnx("revnet_w158_b8", &bytes, opts8, &[], lib, &setup).unwrap();
     assert_clean_signoff(&b8);
     for sample in [
         [0i32, 0, 0, 0],
@@ -614,11 +779,27 @@ fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_deter
     std::fs::write(&onnx_path, &bytes).unwrap();
     let bin = env!("CARGO_BIN_EXE_recant-rc2gds");
 
+    let run_strict_fail = Command::new(bin)
+        .args([
+            onnx_path.to_str().unwrap(),
+            "--width",
+            "4",
+            "--out",
+            out_onnx.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !run_strict_fail.status.success(),
+        "narrow w=4 ONNX without --modular-wrap must fail closed"
+    );
+
     let run_onnx = Command::new(bin)
         .args([
             onnx_path.to_str().unwrap(),
             "--width",
             "4",
+            "--modular-wrap",
             "--out",
             out_onnx.to_str().unwrap(),
         ])
@@ -665,8 +846,7 @@ fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_deter
             emitted_rc.to_str().unwrap(),
             "--width",
             "4",
-            "--onnx-target",
-            "revnet",
+            "--modular-wrap",
             "--out",
             out_rc.to_str().unwrap(),
         ])
@@ -674,6 +854,6 @@ fn onnx_revnet_coupling_blocks_verify_exhaustively_and_match_cli_zero_shim_deter
         .unwrap();
     assert!(
         !bad_cli.status.success(),
-        "rc input with --onnx-target must fail"
+        "rc input with --modular-wrap must fail"
     );
 }

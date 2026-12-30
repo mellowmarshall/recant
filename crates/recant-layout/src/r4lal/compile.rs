@@ -65,11 +65,19 @@ pub struct SiliconBuild {
     pub worst_rail_cap_f: f64,
     #[doc = "Placed library cells, including keepers and boundary stubs."]
     pub placed_cells: usize,
+    #[doc = "Arithmetic overflow contract (`exact_no_overflow` or `modular_wrap`)."]
+    pub arithmetic: &'static str,
 }
 
 impl SiliconBuild {
-    #[doc = "Error naming the first failed physical or timing check, if any."]
+    #[doc = "Error naming the first failed scratch, physical, or timing check, if any."]
     pub fn verdict(&self) -> Result<(), String> {
+        if !self.net.zero_garbage || self.net.dirty_scratch_bits != 0 {
+            return Err(format!(
+                "{}: dirty scratch outputs (zero_garbage={}, dirty_scratch_bits={})",
+                self.net.name, self.net.zero_garbage, self.net.dirty_scratch_bits
+            ));
+        }
         if !self.check.is_clean() {
             let first = self.check.drc.first().map(|v| format!("{v:?}"));
             let issue = self.check.issues.first().cloned();
@@ -190,7 +198,10 @@ pub fn compile_onnx(
         width: prog.width,
         zero: &zero,
     };
-    let build = compile_rc(&source, lib, setup)?;
+    let mut build = compile_rc(&source, lib, setup)?;
+    let arith = prog.overflow.as_str();
+    build.arithmetic = arith;
+    build.asta.arithmetic = Some(arith.to_string());
     Ok((prog, build))
 }
 
@@ -298,7 +309,8 @@ pub fn compile_netlist(
     let schematic = lib.schematic(&net, &name);
     let checked = routed.check(&net, &routed.top.gds, &schematic)?;
     routed.couple(&checked.anti_f);
-    let asta = setup.run(&net, &network(&routed.clock, &routed.nets))?;
+    let mut asta = setup.run(&net, &network(&routed.clock, &routed.nets))?;
+    asta.arithmetic = Some("modular_wrap".to_string());
     let (core, top) = (&routed.core, &routed.top);
     let view = |clock| emit(&net, lib, core, &top.attaches, &routed.mesh, &name, clock);
     let (spice, sim_spice) = (view(ClockView::Mesh)?, view(ClockView::Star)?);
@@ -328,6 +340,7 @@ pub fn compile_netlist(
         height_um: top.height_um,
         worst_rail_cap_f,
         placed_cells: core.placed.insts.len(),
+        arithmetic: "modular_wrap",
         gds: routed.top.gds,
         net,
     })

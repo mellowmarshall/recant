@@ -5,7 +5,8 @@ use crate::emit::ProcWriter;
 use crate::emit_linear::validate_linear_chain;
 use crate::qparams::refuse;
 use crate::revnet::{CouplingFn, RevNet};
-use crate::silicon::{SiliconKind, SiliconProgram, SiliconStats};
+use crate::silicon::{SiliconKind, SiliconLowering, SiliconOptions, SiliconProgram, SiliconStats};
+use crate::silicon_check::check_revnet_overflow;
 use crate::silicon_emit::{
     check_bounds, emit_layer_proc, verify_silicon_source, write_header, write_relu_proc,
 };
@@ -23,6 +24,7 @@ fn emit_coupling_branch(
     hidden_vars: &[String],
     temp_vars: &[String],
     width: usize,
+    lowering: SiliconLowering,
     stats: &mut SiliconStats,
     global_layer_idx: &mut usize,
 ) -> Result<(), ImportError> {
@@ -48,6 +50,7 @@ fn emit_coupling_branch(
             spans[li + 1],
             temp_vars,
             width,
+            lowering,
             stats,
         )?;
         *global_layer_idx += 1;
@@ -61,7 +64,11 @@ fn emit_coupling_branch(
     Ok(())
 }
 
-pub(crate) fn emit_revnet(net: &RevNet, width: usize) -> Result<SiliconProgram, ImportError> {
+pub(crate) fn emit_revnet(
+    net: &RevNet,
+    opts: SiliconOptions,
+) -> Result<SiliconProgram, ImportError> {
+    let width = opts.width;
     if width == 0 || width > 32 {
         return refuse(format!(
             "silicon register width {width} is out of range 1..=32"
@@ -116,6 +123,7 @@ pub(crate) fn emit_revnet(net: &RevNet, width: usize) -> Result<SiliconProgram, 
     }
     let total_vars = total_stream + max_hidden + max_relu_temps;
     check_bounds(total_layers, total_taps, total_vars)?;
+    check_revnet_overflow(net, &branch_offsets, width, opts.overflow)?;
 
     let mut vars = Vec::with_capacity(total_vars);
     for i in 0..total_stream {
@@ -167,6 +175,7 @@ pub(crate) fn emit_revnet(net: &RevNet, width: usize) -> Result<SiliconProgram, 
             &hidden_vars,
             &temp_vars,
             width,
+            opts.lowering,
             &mut stats,
             &mut global_idx,
         )?;
@@ -181,6 +190,7 @@ pub(crate) fn emit_revnet(net: &RevNet, width: usize) -> Result<SiliconProgram, 
             &hidden_vars,
             &temp_vars,
             width,
+            opts.lowering,
             &mut stats,
             &mut global_idx,
         )?;
@@ -199,6 +209,7 @@ pub(crate) fn emit_revnet(net: &RevNet, width: usize) -> Result<SiliconProgram, 
         output_vars: 0..total_stream,
         zero_vars,
         width,
+        overflow: opts.overflow,
         stats,
         kind: SiliconKind::RevNet(net.clone()),
     })

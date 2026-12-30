@@ -1,7 +1,11 @@
-#![doc = "Exhaustive 4-bit and dense 8-bit verification for modular Mul and in-place shift lowering in R4LAL-2W."]
+#![doc = "Exhaustive 4-bit and dense 8-bit verification for modular Mul, shift lowering, scratch proof, and canonical useful_ops in R4LAL-2W."]
 
+use recant_netlist::gates::{Bit, Graph, MAX_NODES};
 use recant_netlist::netlist;
-use recant_netlist::r4lal_lower::lower_rc_source_r4lal;
+use recant_netlist::optical::RevGate;
+use recant_netlist::optical_synth::synthesize_module;
+use recant_netlist::prefix;
+use recant_netlist::r4lal_lower::{lower_rc_source_r4lal, lower_rev_circuit_r4lal};
 
 #[test]
 fn inplace_left_shift_add_sub_xor_matches_exact_modular_arithmetic_and_reverses() {
@@ -130,4 +134,87 @@ fn unit_and_shift_taps_beat_general_multiply_in_cells_and_transistors() {
     assert!(shift.metrics.transistor_count < mul.metrics.transistor_count);
     assert!(shift.metrics.cell_count < mul.metrics.cell_count);
     assert!(shift.metrics.transistor_count < unit.metrics.transistor_count);
+}
+
+#[test]
+fn prefix_mul_fails_closed_at_node_limit_instead_of_returning_partial_product() {
+    let mut g = Graph::default();
+    let a: Vec<Bit> = (0..4).map(|b| g.input(0, b)).collect();
+    let mut idx = 1usize;
+    while g.nodes.len() < MAX_NODES - 1 {
+        let _ = g.input(idx, 0);
+        idx += 1;
+    }
+    assert_eq!(g.nodes.len(), MAX_NODES - 1);
+    let const_3 = [
+        Bit::Const(true),
+        Bit::Const(true),
+        Bit::Const(false),
+        Bit::Const(false),
+    ];
+    let err_const = prefix::mul(&mut g, &a, &const_3).unwrap_err();
+    assert!(err_const.contains("exceeded"), "{err_const}");
+
+    let mut g2 = Graph::default();
+    let a2: Vec<Bit> = (0..4).map(|b| g2.input(0, b)).collect();
+    let b2: Vec<Bit> = (0..4).map(|b| g2.input(1, b)).collect();
+    let mut idx2 = 2usize;
+    while g2.nodes.len() < MAX_NODES - 1 {
+        let _ = g2.input(idx2, 0);
+        idx2 += 1;
+    }
+    let err_var = prefix::mul(&mut g2, &a2, &b2).unwrap_err();
+    assert!(err_var.contains("exceeded"), "{err_var}");
+}
+
+#[test]
+fn staged_useful_ops_never_exceed_direct_and_wide_scratch_proof_is_sound() {
+    let relu_rc = |w: usize| {
+        let full = (1u32 << w) - 1;
+        let pos = (1u32 << (w - 1)) - 1;
+        let sh = w - 1;
+        format!(
+            "s0 s1 s2 s3 h0 h1 t0 t1\n\
+             procedure relu_w(x, dst)\n  dst += (x & 0x{pos:x}) & (((x & 0x{full:x}) >> {sh}) - 1)\n\
+             procedure pre\n  t0 += s0;\n  t0 -= s1;\n  t1 += s1;\n  t1 += s0 << 1\n\
+             procedure g0\n  call pre;\n  call relu_w(t0, h0);\n  call relu_w(t1, h1);\n  uncall pre\n\
+             procedure g1\n  s2 += h0;\n  s3 -= h1;\n  s2 -= h1 << 1;\n  s3 += h0\n\
+             procedure main\n  s0 += s2;\n  s1 -= s3;\n  call g0;\n  call g1;\n  uncall g0\n"
+        )
+    };
+    for width in [4usize, 8usize] {
+        let src = relu_rc(width);
+        let zero = ["h0", "h1", "t0", "t1"];
+        let (m, staged) = lower_rc_source_r4lal("relu_block", &src, width, &zero).unwrap();
+        let zero_idx: Vec<usize> = zero
+            .iter()
+            .map(|z| m.vars.iter().position(|v| v == z).unwrap())
+            .collect();
+        let direct = synthesize_module(&m, width, &zero_idx).unwrap();
+        let direct_net = lower_rev_circuit_r4lal(&direct, "relu_direct").unwrap();
+        assert!(
+            staged.zero_garbage && staged.dirty_scratch_bits == 0,
+            "w={width} clean circuit must prove zero_garbage"
+        );
+        assert!(
+            staged.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops,
+            "w={width}: staged {} > direct {}",
+            staged.metrics.useful_logic_ops,
+            direct_net.metrics.useful_logic_ops
+        );
+        if width == 8 {
+            let mut dirty_circ = direct.clone();
+            if dirty_circ.scratch_bits == 0 {
+                dirty_circ.scratch_bits = 1;
+                dirty_circ.total_bits += 1;
+            }
+            dirty_circ.gates.push(RevGate::Cnot {
+                control: 0,
+                target: dirty_circ.store_bits(),
+            });
+            let dirty_net = lower_rev_circuit_r4lal(&dirty_circ, "dirty_wide").unwrap();
+            assert!(!dirty_net.zero_garbage);
+            assert_eq!(dirty_net.dirty_scratch_bits, 1);
+        }
+    }
 }

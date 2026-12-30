@@ -395,5 +395,6 @@ pub fn run_asta(
         gals_cdc,
         violations,
         passed,
+        arithmetic: None,
     })
 }

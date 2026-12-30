@@ -1,4 +1,4 @@
-#![doc = "Pure-register `.rc` code generation, linear lowering, and ZeroBurn verification for ONNX silicon macros."]
+#![doc = "Pure-register `.rc` code generation, CSD/linear lowering, and ZeroBurn verification for ONNX silicon macros."]
 
 use std::fmt::Write as _;
 
@@ -10,11 +10,13 @@ use crate::emit::ProcWriter;
 use crate::emit_linear::validate_linear_chain;
 use crate::linear::LinearLayer;
 use crate::qparams::refuse;
+use crate::requant::{QMAX, QMIN};
 use crate::silicon::{
-    MAX_SILICON_LAYERS, MAX_SILICON_TAPS, MAX_SILICON_VARS, SiliconKind, SiliconProgram,
-    SiliconStats,
+    MAX_SILICON_LAYERS, MAX_SILICON_TAPS, MAX_SILICON_VARS, SiliconKind, SiliconLowering,
+    SiliconOptions, SiliconProgram, SiliconStats,
 };
-use crate::silicon_eval::{chain_offsets, folded_silicon_layer, width_mask};
+use crate::silicon_check::{check_chain_overflow, csd_terms, reduce_mod_signed};
+use crate::silicon_eval::{chain_offsets, folded_silicon_layer};
 
 pub(crate) fn write_relu_proc(out: &mut String, width: usize) {
     let mut pw = ProcWriter::start(out, format_args!("relu_w(x, dst)"));
@@ -39,53 +41,69 @@ fn write_bias(
     stats: &mut SiliconStats,
     emitted: &mut bool,
 ) {
-    let mask = width_mask(width);
-    let low = (bias as u32) & mask;
-    if low == 0 {
+    let b_mod = reduce_mod_signed(bias, width);
+    if b_mod == 0 {
         return;
     }
     stats.bias_ops += 1;
     *emitted = true;
-    if bias < 0 {
-        pw.stmt(format_args!("{dst} -= {}", bias.unsigned_abs()));
+    if b_mod < 0 {
+        pw.stmt(format_args!("{dst} -= {}", b_mod.unsigned_abs()));
     } else {
-        pw.stmt(format_args!("{dst} += {}", bias as u32));
+        pw.stmt(format_args!("{dst} += {}", b_mod as u32));
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_tap(
     pw: &mut ProcWriter<'_>,
     dst: &str,
     src: &str,
     wf: i32,
     width: usize,
+    lowering: SiliconLowering,
     stats: &mut SiliconStats,
     emitted: &mut bool,
 ) {
     stats.total_taps += 1;
-    if wf == 0 {
+    let w_mod = reduce_mod_signed(wf, width);
+    if w_mod == 0 {
         stats.zero_taps += 1;
         return;
     }
-    let op = if wf < 0 { "-=" } else { "+=" };
-    let abs = wf.unsigned_abs();
+    let op = if w_mod < 0 { "-=" } else { "+=" };
+    let abs = w_mod.unsigned_abs();
     if abs == 1 {
         stats.unit_taps += 1;
         *emitted = true;
         pw.stmt(format_args!("{dst} {op} {src}"));
     } else if abs.is_power_of_two() {
         let sh = abs.trailing_zeros();
-        if sh < width as u32 {
-            stats.shift_taps += 1;
-            *emitted = true;
-            pw.stmt(format_args!("{dst} {op} {src} << {sh}"));
-        } else {
-            stats.zero_taps += 1;
-        }
-    } else {
-        stats.mul_taps += 1;
+        stats.shift_taps += 1;
         *emitted = true;
-        pw.stmt(format_args!("{dst} {op} {src} * {abs}"));
+        pw.stmt(format_args!("{dst} {op} {src} << {sh}"));
+    } else {
+        match lowering {
+            SiliconLowering::Csd => {
+                let terms = csd_terms(w_mod, width);
+                stats.csd_taps += 1;
+                stats.csd_terms += terms.len();
+                *emitted = true;
+                for (sign, sh) in terms {
+                    let term_op = if sign < 0 { "-=" } else { "+=" };
+                    if sh == 0 {
+                        pw.stmt(format_args!("{dst} {term_op} {src}"));
+                    } else {
+                        pw.stmt(format_args!("{dst} {term_op} {src} << {sh}"));
+                    }
+                }
+            }
+            SiliconLowering::GeneralMul => {
+                stats.mul_taps += 1;
+                *emitted = true;
+                pw.stmt(format_args!("{dst} {op} {src} * {abs}"));
+            }
+        }
     }
 }
 
@@ -99,6 +117,7 @@ fn emit_affine_proc(
     src: &[String],
     dst: &[String],
     width: usize,
+    lowering: SiliconLowering,
     stats: &mut SiliconStats,
 ) {
     let mut pw = ProcWriter::start(out, format_args!("{name}"));
@@ -121,6 +140,7 @@ fn emit_affine_proc(
                     &tin[i],
                     wf[j * l.k + i],
                     width,
+                    lowering,
                     stats,
                     &mut emitted,
                 );
@@ -144,6 +164,7 @@ pub(crate) fn emit_layer_proc(
     dst: &[String],
     temps: &[String],
     width: usize,
+    lowering: SiliconLowering,
     stats: &mut SiliconStats,
 ) -> Result<(), ImportError> {
     let (wf, mut bf) = folded_silicon_layer(l, eff_za, layer_idx)?;
@@ -156,12 +177,14 @@ pub(crate) fn emit_layer_proc(
                 hi: sum,
             })?;
         }
-        emit_affine_proc(out, tag, l, &wf, &bf, src, dst, width, stats);
+        emit_affine_proc(out, tag, l, &wf, &bf, src, dst, width, lowering, stats);
         return Ok(());
     }
     let pre_name = format!("{tag}_pre");
     let t_slice = &temps[..l.tokens * l.n];
-    emit_affine_proc(out, &pre_name, l, &wf, &bf, src, t_slice, width, stats);
+    emit_affine_proc(
+        out, &pre_name, l, &wf, &bf, src, t_slice, width, lowering, stats,
+    );
     let mut pw = ProcWriter::start(out, format_args!("{tag}"));
     pw.stmt(format_args!("call {pre_name}"));
     for (t_var, d_var) in t_slice.iter().zip(dst) {
@@ -275,8 +298,9 @@ pub(crate) fn write_header(out: &mut String, vars: &[String]) {
 
 pub(crate) fn emit_linear(
     layers: &[LinearLayer],
-    width: usize,
+    opts: SiliconOptions,
 ) -> Result<SiliconProgram, ImportError> {
+    let width = opts.width;
     if width == 0 || width > 32 {
         return refuse(format!(
             "silicon register width {width} is out of range 1..=32"
@@ -326,6 +350,7 @@ pub(crate) fn emit_linear(
     }
     let temp_vars = vars[temp_start..].to_vec();
     check_bounds(layers.len(), total_taps, vars.len())?;
+    check_chain_overflow(layers, &offsets, width, (QMIN, QMAX), opts.overflow, 0)?;
 
     let mut source = String::new();
     write_header(&mut source, &vars);
@@ -350,6 +375,7 @@ pub(crate) fn emit_linear(
             &spans[idx + 1],
             &temp_vars,
             width,
+            opts.lowering,
             &mut stats,
         )?;
     }
@@ -370,6 +396,7 @@ pub(crate) fn emit_linear(
         output_vars,
         zero_vars,
         width,
+        overflow: opts.overflow,
         stats,
         kind: SiliconKind::Linear(layers.to_vec()),
     })

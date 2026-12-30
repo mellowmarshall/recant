@@ -8,6 +8,7 @@ use crate::proto;
 use crate::qparams::refuse;
 use crate::rev_transformer;
 use crate::revnet::{self, RevNet};
+use crate::silicon_check::validate_silicon_model;
 use crate::silicon_emit;
 use crate::silicon_eval::{eval_program_dir, width_mask};
 use crate::silicon_revnet;
@@ -77,6 +78,36 @@ pub enum SiliconTarget {
     },
 }
 
+#[doc = "Constant-weight lowering strategy for non-power-of-two matrix taps."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SiliconLowering {
+    #[doc = "Minimal Canonical Signed Digit (CSD) shift-add/sub lowering (zero multipliers)."]
+    #[default]
+    Csd,
+    #[doc = "General modular multiplier (`BinOp::Mul`) baseline for non-power-of-two weights."]
+    GeneralMul,
+}
+
+#[doc = "Arithmetic overflow contract for pure-register silicon lowering."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SiliconOverflow {
+    #[doc = "Fail closed unless worst-case accumulators and quantized outputs fit without wrap or saturation."]
+    #[default]
+    Exact,
+    #[doc = "Explicitly allow `mod 2^width` two's-complement wraparound for narrow hardware macros."]
+    ModularWrap,
+}
+
+impl SiliconOverflow {
+    #[doc = "Stable machine-readable arithmetic contract identifier."]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Exact => "exact_no_overflow",
+            Self::ModularWrap => "modular_wrap",
+        }
+    }
+}
+
 #[doc = "Options controlling ONNX-to-silicon `.rc` lowering."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SiliconOptions {
@@ -84,29 +115,55 @@ pub struct SiliconOptions {
     pub width: usize,
     #[doc = "ONNX graph target selector."]
     pub target: SiliconTarget,
+    #[doc = "Constant-weight lowering strategy (`Csd` default, `GeneralMul` opt-in)."]
+    pub lowering: SiliconLowering,
+    #[doc = "Overflow contract (`Exact` default, `ModularWrap` opt-in)."]
+    pub overflow: SiliconOverflow,
 }
 
 impl SiliconOptions {
-    #[doc = "Default auto-detect options for a given register width."]
+    #[doc = "Strict default options (`Auto`, `Csd`, `Exact`) for a given register width."]
     pub const fn new(width: usize) -> Self {
         Self {
             width,
             target: SiliconTarget::Auto,
+            lowering: SiliconLowering::Csd,
+            overflow: SiliconOverflow::Exact,
         }
+    }
+
+    #[doc = "Override the ONNX graph target selector."]
+    pub const fn with_target(mut self, target: SiliconTarget) -> Self {
+        self.target = target;
+        self
+    }
+
+    #[doc = "Override the constant-weight lowering strategy."]
+    pub const fn with_lowering(mut self, lowering: SiliconLowering) -> Self {
+        self.lowering = lowering;
+        self
+    }
+
+    #[doc = "Override the arithmetic overflow contract."]
+    pub const fn with_overflow(mut self, overflow: SiliconOverflow) -> Self {
+        self.overflow = overflow;
+        self
     }
 }
 
 #[doc = "Folded weight specialization regime observed in the lowered ONNX macro."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeightRegime {
-    #[doc = "All folded weights are zero."]
+    #[doc = "All folded weights are zero modulo `2^width`."]
     Zero,
-    #[doc = "All nonzero folded weights are unit (`+1` / `-1`): zero shifts, zero multiplies."]
+    #[doc = "All nonzero reduced weights are unit (`+1` / `-1`): zero shifts, zero multiplies."]
     TernaryW158,
-    #[doc = "All nonzero folded weights are signed powers of two (`±2^k`) with at least one shift: zero multiplies."]
-    ShiftAddW2,
-    #[doc = "At least one folded weight requires general multiplication."]
-    General,
+    #[doc = "All nonzero reduced weights are single signed powers of two (`±2^k`) with at least one shift: zero multiplies."]
+    ShiftAddPow2,
+    #[doc = "At least one reduced weight required multi-term CSD shift-add/sub lowering: zero multiplies."]
+    GeneralCsd,
+    #[doc = "At least one reduced weight was lowered via general `BinOp::Mul`."]
+    GeneralMul,
 }
 
 impl WeightRegime {
@@ -115,8 +172,9 @@ impl WeightRegime {
         match self {
             Self::Zero => "zero",
             Self::TernaryW158 => "W1.58",
-            Self::ShiftAddW2 => "W2_pow2",
-            Self::General => "general",
+            Self::ShiftAddPow2 => "ShiftAdd-±2^k",
+            Self::GeneralCsd => "General-CSD",
+            Self::GeneralMul => "General-Mul",
         }
     }
 }
@@ -130,8 +188,12 @@ pub struct SiliconStats {
     pub zero_taps: usize,
     #[doc = "Unit taps lowered to direct `+=` / `-=` without shifts or multiplies."]
     pub unit_taps: usize,
-    #[doc = "Power-of-two taps lowered to in-place `+= x << k` / `-= x << k` without multiplies."]
+    #[doc = "Power-of-two taps lowered to single in-place `+= x << k` / `-= x << k` without multiplies."]
     pub shift_taps: usize,
+    #[doc = "Non-power-of-two taps lowered via minimal CSD shift-add/sub terms (zero multiplies)."]
+    pub csd_taps: usize,
+    #[doc = "Total signed shift-add/sub terms emitted across all `csd_taps`."]
+    pub csd_terms: usize,
     #[doc = "General non-power-of-two taps lowered to `BinOp::Mul`."]
     pub mul_taps: usize,
     #[doc = "Nonzero folded bias updates emitted."]
@@ -146,9 +208,11 @@ impl SiliconStats {
     #[doc = "Classify the folded-weight regime from tap counts."]
     pub const fn classify_regime(&self) -> WeightRegime {
         if self.mul_taps > 0 {
-            WeightRegime::General
+            WeightRegime::GeneralMul
+        } else if self.csd_taps > 0 {
+            WeightRegime::GeneralCsd
         } else if self.shift_taps > 0 {
-            WeightRegime::ShiftAddW2
+            WeightRegime::ShiftAddPow2
         } else if self.unit_taps > 0 {
             WeightRegime::TernaryW158
         } else {
@@ -181,6 +245,8 @@ pub struct SiliconProgram {
     pub zero_vars: Vec<String>,
     #[doc = "Target hardware register width (`1..=32`)."]
     pub width: usize,
+    #[doc = "Arithmetic overflow contract applied during lowering."]
+    pub overflow: SiliconOverflow,
     #[doc = "Folded-weight specialization statistics."]
     pub stats: SiliconStats,
     #[doc = "Parsed ONNX structure backing this silicon macro."]
@@ -212,14 +278,27 @@ impl SiliconProgram {
     }
 }
 
-#[doc = "Emit a verified pure-register silicon `.rc` macro from quantized linear layers."]
+#[doc = "Emit a verified pure-register silicon `.rc` macro from quantized linear layers with strict default options."]
 pub fn emit_linear(layers: &[LinearLayer], width: usize) -> Result<SiliconProgram, ImportError> {
-    silicon_emit::emit_linear(layers, width)
+    emit_linear_with(layers, SiliconOptions::new(width))
 }
 
-#[doc = "Emit a verified pure-register silicon `.rc` macro from a two-stream `RevNet`."]
+#[doc = "Emit a verified pure-register silicon `.rc` macro from quantized linear layers with explicit options."]
+pub fn emit_linear_with(
+    layers: &[LinearLayer],
+    opts: SiliconOptions,
+) -> Result<SiliconProgram, ImportError> {
+    silicon_emit::emit_linear(layers, opts)
+}
+
+#[doc = "Emit a verified pure-register silicon `.rc` macro from a two-stream `RevNet` with strict default options."]
 pub fn emit_revnet(net: &RevNet, width: usize) -> Result<SiliconProgram, ImportError> {
-    silicon_revnet::emit_revnet(net, width)
+    emit_revnet_with(net, SiliconOptions::new(width))
+}
+
+#[doc = "Emit a verified pure-register silicon `.rc` macro from a two-stream `RevNet` with explicit options."]
+pub fn emit_revnet_with(net: &RevNet, opts: SiliconOptions) -> Result<SiliconProgram, ImportError> {
+    silicon_revnet::emit_revnet(net, opts)
 }
 
 #[doc = "Import serialized ONNX protobuf bytes directly into a verified pure-register silicon `.rc` macro."]
@@ -231,14 +310,15 @@ pub fn import(bytes: &[u8], opts: SiliconOptions) -> Result<SiliconProgram, Impo
         ));
     }
     let model = proto::model(bytes)?;
+    validate_silicon_model(&model)?;
     match opts.target {
         SiliconTarget::Linear => {
             let layers = crate::linear::parse(&model)?;
-            emit_linear(&layers, opts.width)
+            emit_linear_with(&layers, opts)
         }
         SiliconTarget::RevNet => {
             let net = revnet::parse(&model)?;
-            emit_revnet(&net, opts.width)
+            emit_revnet_with(&net, opts)
         }
         SiliconTarget::Transformer { block, part } => {
             let net = rev_transformer::parse(&model)?;
@@ -257,23 +337,24 @@ pub fn import(bytes: &[u8], opts: SiliconOptions) -> Result<SiliconProgram, Impo
                 TransformerPart::FfnDown => vec![blk.ffn[1].clone()],
                 TransformerPart::Ffn => blk.ffn.to_vec(),
             };
-            emit_linear(&layers, opts.width)
+            emit_linear_with(&layers, opts)
         }
         SiliconTarget::Auto => {
-            if let Ok(net) = revnet::parse(&model) {
-                return emit_revnet(&net, opts.width);
-            }
-            match crate::linear::parse(&model) {
-                Ok(layers) => emit_linear(&layers, opts.width),
-                Err(linear_err) => {
+            let has_split = model.graph.nodes.iter().any(|n| n.op == "Split");
+            match revnet::parse(&model) {
+                Ok(net) => return emit_revnet_with(&net, opts),
+                Err(revnet_err) if has_split => {
                     if rev_transformer::parse(&model).is_ok() {
                         return refuse(
                             "full RevTransformer includes normalization and softmax; select a projection or FFN via SiliconTarget::Transformer".into(),
                         );
                     }
-                    Err(linear_err)
+                    return Err(revnet_err);
                 }
+                Err(_) => {}
             }
+            let layers = crate::linear::parse(&model)?;
+            emit_linear_with(&layers, opts)
         }
     }
 }

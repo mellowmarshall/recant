@@ -290,11 +290,7 @@ impl ExpandCtx<'_> {
                     BinOp::Or => a.iter().zip(b).map(|(x, y)| self.g.or(*x, *y)).collect(),
                     BinOp::Eq => prefix::equal(self.g, a, b),
                     BinOp::Lt => prefix::less_than(self.g, a, b),
-                    BinOp::Mul => {
-                        let prod = prefix::mul(self.g, a, b);
-                        self.check_nodes()?;
-                        prod
-                    }
+                    BinOp::Mul => prefix::mul(self.g, a, b)?,
                     BinOp::Shl
                     | BinOp::Shr
                     | BinOp::Sar

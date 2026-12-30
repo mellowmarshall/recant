@@ -1,9 +1,11 @@
 #![doc = "Exact modular bit-width reference evaluator and parameter folding for ONNX silicon macros."]
 
 use crate::ImportError;
+use crate::emit_linear::validate_linear_chain;
 use crate::linear::{LinearLayer, LinearRequant};
 use crate::qparams::refuse;
 use crate::silicon::{SiliconKind, SiliconProgram};
+use crate::silicon_emit::check_bounds;
 
 pub(crate) const fn width_mask(width: usize) -> u32 {
     if width >= 32 {
@@ -48,6 +50,14 @@ pub(crate) fn folded_silicon_layer(
     eff_za: i32,
     layer_idx: usize,
 ) -> Result<(Vec<i32>, Vec<i32>), ImportError> {
+    let Some(nk) = l.n.checked_mul(l.k) else {
+        return refuse(format!("linear layer {layer_idx} dimensions overflow"));
+    };
+    if l.k == 0 || l.n == 0 || l.w.len() != nk || l.bias.len() != l.n {
+        return refuse(format!(
+            "linear layer {layer_idx} has malformed weight or bias dimensions"
+        ));
+    }
     let w: Vec<i32> = l.w.iter().map(|&raw| raw - l.zw).collect();
     let za = i64::from(eff_za);
     let mut b = Vec::with_capacity(l.n);
@@ -118,7 +128,40 @@ pub fn eval_chain_modular(
     if layers.is_empty() {
         return refuse("empty linear layer chain".into());
     }
-    let expected_in = layers[0].tokens * layers[0].k;
+    let total_taps = validate_linear_chain(layers, layers[0].tokens)?;
+    let offsets = chain_offsets(layers, width)?;
+    let expected_in = layers[0]
+        .tokens
+        .checked_mul(layers[0].k)
+        .ok_or_else(|| ImportError::Graph("input dimension overflow".into()))?;
+    let last = layers.len() - 1;
+    let out_len = layers[last]
+        .tokens
+        .checked_mul(layers[last].n)
+        .ok_or_else(|| ImportError::Graph("output dimension overflow".into()))?;
+    let mut total_vars = expected_in
+        .checked_add(out_len)
+        .ok_or_else(|| ImportError::Graph("variable count overflow".into()))?;
+    for l in layers.iter().take(last) {
+        let h_len = l
+            .tokens
+            .checked_mul(l.n)
+            .ok_or_else(|| ImportError::Graph("hidden dimension overflow".into()))?;
+        total_vars = total_vars
+            .checked_add(h_len)
+            .ok_or_else(|| ImportError::Graph("variable count overflow".into()))?;
+    }
+    let max_relu_temps = layers
+        .iter()
+        .zip(&offsets)
+        .filter(|(_, (_, _, relu))| *relu)
+        .map(|(l, _)| l.tokens.saturating_mul(l.n))
+        .max()
+        .unwrap_or(0);
+    total_vars = total_vars
+        .checked_add(max_relu_temps)
+        .ok_or_else(|| ImportError::Graph("variable count overflow".into()))?;
+    check_bounds(layers.len(), total_taps, total_vars)?;
     if x.len() != expected_in {
         return refuse(format!(
             "input length {} does not match expected {}",
@@ -127,7 +170,6 @@ pub fn eval_chain_modular(
         ));
     }
     let mask = width_mask(width);
-    let offsets = chain_offsets(layers, width)?;
     let mut cur: Vec<u32> = x.iter().map(|&v| v & mask).collect();
     for (idx, (l, &(eff_za, eff_zy, relu))) in layers.iter().zip(&offsets).enumerate() {
         let (wf, bf_pre) = folded_silicon_layer(l, eff_za, idx)?;

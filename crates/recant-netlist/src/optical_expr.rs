@@ -98,13 +98,7 @@ impl RevBuilder {
                     BinOp::Or => a.iter().zip(&b).map(|(x, y)| g.or(*x, *y)).collect(),
                     BinOp::Eq => prefix::equal(g, &a, &b),
                     BinOp::Lt => prefix::less_than(g, &a, &b),
-                    BinOp::Mul => {
-                        let prod = prefix::mul(g, &a, &b);
-                        if g.nodes.len() > MAX_NODES {
-                            return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
-                        }
-                        prod
-                    }
+                    BinOp::Mul => prefix::mul(g, &a, &b)?,
                     BinOp::Shl
                     | BinOp::Shr
                     | BinOp::Sar

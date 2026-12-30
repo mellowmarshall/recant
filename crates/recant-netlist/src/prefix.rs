@@ -192,11 +192,14 @@ pub fn less_than(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
 }
 
 /// Modular product `(a * b) mod 2^n` over `n = a.len()` bits.
-pub fn mul(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
+pub fn mul(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Result<Word, String> {
     debug_assert_eq!(a.len(), b.len());
     let n = a.len();
     if n == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
+    }
+    if g.nodes.len() > MAX_NODES {
+        return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
     }
     let active = |w: &[Bit]| w.iter().filter(|&&bit| bit != Bit::Const(false)).count();
     let (lhs, rhs) = if active(a) < active(b) {
@@ -212,6 +215,9 @@ pub fn mul(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
         let mut pp = vec![Bit::Const(false); n];
         for i in k..n {
             pp[i] = g.and(lhs[i - k], rk);
+            if g.nodes.len() > MAX_NODES {
+                return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
+            }
         }
         if pp.iter().all(|&bit| bit == Bit::Const(false)) {
             continue;
@@ -221,8 +227,8 @@ pub fn mul(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
             Some(cur) => add(g, &cur, &pp, false),
         });
         if g.nodes.len() > MAX_NODES {
-            break;
+            return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
         }
     }
-    acc.unwrap_or_else(|| vec![Bit::Const(false); n])
+    Ok(acc.unwrap_or_else(|| vec![Bit::Const(false); n]))
 }

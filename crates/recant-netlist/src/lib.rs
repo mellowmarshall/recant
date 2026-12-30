@@ -76,6 +76,7 @@ pub mod r4lal_emit;
 mod r4lal_eval;
 pub mod r4lal_lower;
 mod r4lal_match;
+mod r4lal_scratch;
 pub mod r4lal_spice;
 mod r4lal_spice_tb;
 mod r4lal_verify;

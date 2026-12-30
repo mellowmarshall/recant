@@ -99,16 +99,18 @@ pub(crate) fn node(op: &str, name: &str, ins: &[&str], outs: &[&str], attrs: Vec
     Raw::B(encode(&Msg(f)))
 }
 
-pub(crate) fn build_model(
+pub(crate) fn build_model_opset(
     inputs: Vec<Raw>,
     outputs: Vec<Raw>,
     inits: Vec<Raw>,
     nodes: Vec<Raw>,
+    opset_version: u64,
 ) -> Vec<u8> {
     let mut gf = Vec::new();
     for n in nodes {
         gf.push((1, n));
     }
+    gf.push((2, text("recant_graph")));
     for t in inits {
         gf.push((5, t));
     }
@@ -118,12 +120,24 @@ pub(crate) fn build_model(
     for o in outputs {
         gf.push((12, o));
     }
-    let opset = Raw::B(encode(&Msg(vec![(1, text("")), (2, Raw::V(13))])));
+    let opset = Raw::B(encode(&Msg(vec![
+        (1, text("")),
+        (2, Raw::V(opset_version)),
+    ])));
     encode(&Msg(vec![
         (1, Raw::V(8)),
         (7, Raw::B(encode(&Msg(gf)))),
         (8, opset),
     ]))
+}
+
+pub(crate) fn build_model(
+    inputs: Vec<Raw>,
+    outputs: Vec<Raw>,
+    inits: Vec<Raw>,
+    nodes: Vec<Raw>,
+) -> Vec<u8> {
+    build_model_opset(inputs, outputs, inits, nodes, 13)
 }
 
 pub(crate) fn add_qparams(inits: &mut Vec<Raw>, prefix: &str, scale: f32, zp: i8) {

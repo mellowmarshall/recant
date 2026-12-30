@@ -54,6 +54,7 @@ pub mod residual;
 pub mod rev_transformer;
 pub mod revnet;
 pub mod silicon;
+mod silicon_check;
 mod silicon_emit;
 mod silicon_eval;
 mod silicon_revnet;

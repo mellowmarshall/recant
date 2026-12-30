@@ -1,6 +1,6 @@
 use recant_em3d::{
-    Family, ReferencePlane, evaluate, evaluate_with_plane, export, optimize, solve_stack,
-    solve_winding, sweep, thermal_validation, validate,
+    Family, PlaneModel, ReferencePlane, evaluate, evaluate_with_plane, evaluate_with_plane_model,
+    export, optimize, solve_stack, solve_winding, sweep, thermal_validation, validate,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{from_reader, json};
@@ -11,7 +11,48 @@ use std::{
     io::{self, BufReader},
 };
 
-const USAGE: &str = "usage: recant-em3d export | validate JSON | thermal-validation | winding JSON | thermal JSON N | sweep HZ... | optimize HZ | evaluate JSON HZ | qualify-planes";
+const USAGE: &str = "usage: recant-em3d export | validate JSON | thermal-validation | winding JSON | thermal JSON N | sweep HZ... | optimize HZ | evaluate JSON HZ | qualify-planes | compare-planes";
+
+fn compare_planes() -> Result<serde_json::Value, &'static str> {
+    let mut rows = Vec::new();
+    for f in [500e3, 1e6, 10e6, 50e6, 100e6, 500e6] {
+        for search in optimize(f)? {
+            let height_m = match search.family {
+                Family::Package => 250e-6,
+                Family::Pcb => 1.6e-3,
+                _ => continue,
+            };
+            let keep_out = search.best.ok_or("no qualified spiral")?;
+            for thickness_m in [10e-9, 1e-6, 35e-6] {
+                let plane = ReferencePlane::SolidCopper {
+                    height_m,
+                    thickness_m,
+                };
+                let dodd_deeds =
+                    evaluate_with_plane_model(keep_out.design, f, plane, PlaneModel::DoddDeeds)?;
+                let leontovich = match evaluate_with_plane_model(
+                    keep_out.design,
+                    f,
+                    plane,
+                    PlaneModel::Leontovich,
+                ) {
+                    Ok(perf) => json!({ "status": "ok", "performance": perf }),
+                    Err(err) => json!({ "status": "rejected", "error": err }),
+                };
+                rows.push(json!({
+                    "family": search.family,
+                    "f_hz": f,
+                    "height_m": height_m,
+                    "thickness_m": thickness_m,
+                    "keep_out": keep_out,
+                    "dodd_deeds": dodd_deeds,
+                    "leontovich": leontovich
+                }));
+            }
+        }
+    }
+    Ok(json!({ "rows": rows }))
+}
 
 fn qualify_planes() -> Result<serde_json::Value, &'static str> {
     let mut comparisons = Vec::new();
@@ -55,6 +96,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let out = match args.as_slice() {
         [cmd] if cmd == "export" => export()?,
         [cmd] if cmd == "qualify-planes" => qualify_planes()?,
+        [cmd] if cmd == "compare-planes" => compare_planes()?,
         [cmd, file] if cmd == "validate" => {
             let data = read(file)?;
             validate(&data)?;

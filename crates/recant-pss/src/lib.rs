@@ -13,6 +13,8 @@ mod ledger;
 mod live;
 mod lut;
 mod ordering;
+#[doc = "Fast analytical and harmonic-balance autonomous LC oscillator margin screener."]
+pub mod osc_screen;
 mod parity;
 mod pex;
 mod reference;
@@ -242,6 +244,9 @@ pub fn simulate(mut args: impl Iterator<Item = String>) -> std::result::Result<(
         "discover" => println!("{}", discover::cli(rest)?),
         "codesign" if rest.peek().is_none_or(|s| s.starts_with('-')) => {
             println!("{}", codesign::cli(rest)?);
+        }
+        "osc-screen" if rest.peek().is_none_or(|s| s.starts_with('-')) => {
+            println!("{}", osc_screen::cli(rest)?);
         }
         _ => {
             run(parse(std::iter::once(first).chain(rest))?)?;

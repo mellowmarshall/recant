@@ -212,14 +212,16 @@ pub fn synthesize_module(m: &Module, width: usize, zero: &[usize]) -> Result<Rev
     synthesize_gates(m, width, zero, validated_total, false)
 }
 
-/// Synthesize for few clock stages: fused carry cells and no waiting for scratch lanes.
-pub(crate) fn synthesize_staged(
+/// Synthesize both staged and direct reversible gate circuits after one validation pass.
+pub(crate) fn synthesize_staged_and_direct(
     m: &Module,
     width: usize,
     zero: &[usize],
-) -> Result<RevCircuit, String> {
+) -> Result<(RevCircuit, RevCircuit), String> {
     let validated_total = validate_module(m, width, zero)?.is_some();
-    synthesize_gates(m, width, zero, validated_total, true)
+    let staged = synthesize_gates(m, width, zero, validated_total, true)?;
+    let direct = synthesize_gates(m, width, zero, validated_total, false)?;
+    Ok((staged, direct))
 }
 
 /// Retain the validation graph for comparisons. Absorption and its inverse

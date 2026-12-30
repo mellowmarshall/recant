@@ -6,6 +6,7 @@ use recant_netlist::asta_types::{AstaReport, NetRc};
 use recant_netlist::r4lal::R4lalNetlist;
 use recant_netlist::r4lal_lower::lower_rc_source_r4lal;
 use recant_netlist::r4lal_spice::wire_port_bases;
+use recant_onnx::silicon::{SiliconOptions, SiliconProgram};
 
 use crate::r4lal::assemble::{Top, assemble};
 use crate::r4lal::core::{Core, build_core};
@@ -60,13 +61,23 @@ pub struct SiliconBuild {
     pub width_um: f64,
     #[doc = "Macro height in micrometres."]
     pub height_um: f64,
+    #[doc = "Worst extracted signal rail capacitance across routed nets, in farads."]
+    pub worst_rail_cap_f: f64,
     #[doc = "Placed library cells, including keepers and boundary stubs."]
     pub placed_cells: usize,
+    #[doc = "Arithmetic overflow contract (`exact_no_overflow` or `modular_wrap`)."]
+    pub arithmetic: &'static str,
 }
 
 impl SiliconBuild {
-    #[doc = "Error naming the first failed physical or timing check, if any."]
+    #[doc = "Error naming the first failed scratch, physical, or timing check, if any."]
     pub fn verdict(&self) -> Result<(), String> {
+        if !self.net.zero_garbage || self.net.dirty_scratch_bits != 0 {
+            return Err(format!(
+                "{}: dirty scratch outputs (zero_garbage={}, dirty_scratch_bits={})",
+                self.net.name, self.net.zero_garbage, self.net.dirty_scratch_bits
+            ));
+        }
         if !self.check.is_clean() {
             let first = self.check.drc.first().map(|v| format!("{v:?}"));
             let issue = self.check.issues.first().cloned();
@@ -163,6 +174,35 @@ pub fn compile_rc(
     let (_, net) = lower_rc_source_r4lal(source.name, source.text, source.width, source.zero)
         .map_err(|e| e.to_string())?;
     compile_netlist(net, lib, setup)
+}
+
+#[doc = "Compile an ONNX protobuf model directly into a checked GF180MCU macro."]
+pub fn compile_onnx(
+    name: &str,
+    bytes: &[u8],
+    opts: SiliconOptions,
+    extra_zero: &[&str],
+    lib: &CellLibrary,
+    setup: &SignoffSetup,
+) -> Result<(SiliconProgram, SiliconBuild), String> {
+    let prog = recant_onnx::silicon::import(bytes, opts).map_err(|e| e.to_string())?;
+    let mut zero: Vec<&str> = prog.zero_vars.iter().map(String::as_str).collect();
+    for &z in extra_zero {
+        if !zero.contains(&z) {
+            zero.push(z);
+        }
+    }
+    let source = Source {
+        name,
+        text: &prog.source,
+        width: prog.width,
+        zero: &zero,
+    };
+    let mut build = compile_rc(&source, lib, setup)?;
+    let arith = prog.overflow.as_str();
+    build.arithmetic = arith;
+    build.asta.arithmetic = Some(arith.to_string());
+    Ok((prog, build))
 }
 
 struct Routed<'a> {
@@ -269,7 +309,8 @@ pub fn compile_netlist(
     let schematic = lib.schematic(&net, &name);
     let checked = routed.check(&net, &routed.top.gds, &schematic)?;
     routed.couple(&checked.anti_f);
-    let asta = setup.run(&net, &network(&routed.clock, &routed.nets))?;
+    let mut asta = setup.run(&net, &network(&routed.clock, &routed.nets))?;
+    asta.arithmetic = Some("modular_wrap".to_string());
     let (core, top) = (&routed.core, &routed.top);
     let view = |clock| emit(&net, lib, core, &top.attaches, &routed.mesh, &name, clock);
     let (spice, sim_spice) = (view(ClockView::Mesh)?, view(ClockView::Star)?);
@@ -282,6 +323,11 @@ pub fn compile_netlist(
         }
     }
     let lvs_view = |view| reference(&lib.tech, &name, &want, &top.plates, view);
+    let worst_rail_cap_f = routed
+        .nets
+        .values()
+        .map(|rc| rc.c_wire_f)
+        .fold(0.0_f64, f64::max);
     Ok(SiliconBuild {
         spice,
         sim_spice,
@@ -292,7 +338,9 @@ pub fn compile_netlist(
         asta,
         width_um: top.width_um,
         height_um: top.height_um,
+        worst_rail_cap_f,
         placed_cells: core.placed.insts.len(),
+        arithmetic: "modular_wrap",
         gds: routed.top.gds,
         net,
     })

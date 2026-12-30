@@ -110,15 +110,47 @@ fn product(f: Fixed) -> String {
 }
 
 fn check_product(f: Fixed) {
+    let src = product(f);
     let r = run(
-        &product(f),
+        &src,
         &Config {
             fixed: Some(f),
             ..Config::default()
         },
     );
     proved(&r, &["round_trip", "c99", "qmul"]);
-    assert!(matches!(&r.checks[2].1,Outcome::Unsupported(reason) if reason.contains("Mul")));
+    assert_eq!(r.checks[2].0, "netlist");
+    match f {
+        Fixed::Q16 => {
+            assert!(
+                matches!(&r.checks[2].1, Outcome::Proved | Outcome::Unknown(_)),
+                "unexpected Q16 netlist outcome: {:?}",
+                r.checks[2]
+            );
+            let p = parse(&src).unwrap();
+            let m = recant_mir::lower::lower(&p).unwrap();
+            let c = wf::check(&m).unwrap();
+            let net = ed::emit_netlist(&p, &c, 0, &[]).unwrap();
+            let vectors = vec![
+                vec![0, 0, 0],
+                vec![0x0001_0000, 0x0001_0000, 0],
+                vec![0xFFFF_0000, 0x0002_0000, 0x1234_5678],
+                vec![0x0000_8000, 0x0001_0000, 0xFFFF_FFFF],
+                vec![0x8000_0000, 0xFFFF_0000, 0x0000_0001],
+                vec![0x7FFF_FFFF, 0x7FFF_FFFF, 0xDEAD_BEEF],
+                vec![0x8000_0000, 0x8000_0000, 0xCAFE_BABE],
+                vec![0x1234_5678, 0x9ABC_DEF1, 0x55AA_33CC],
+            ];
+            net.verify(&m, &vectors).unwrap();
+        }
+        Fixed::Q32 => {
+            assert!(
+                matches!(&r.checks[2].1, Outcome::Unsupported(reason) if reason.contains("64-bit")),
+                "unexpected Q32 netlist outcome: {:?}",
+                r.checks[2]
+            );
+        }
+    }
 }
 
 #[test]

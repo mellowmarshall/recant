@@ -262,8 +262,12 @@ pub fn lower_module_r4lal(
     validate_width_and_zeros(width, m.vars.len(), zero)
         .map_err(|e| R4lalError::Invalid(e.to_string()))?;
     check_module_flags(m).map_err(|e| R4lalError::Invalid(e.to_string()))?;
-    let circuit = optical_synth::synthesize_staged(m, width, zero).map_err(R4lalError::Invalid)?;
-    lower_rev_circuit_r4lal(&circuit, &m.main.name)
+    let (staged, direct) =
+        optical_synth::synthesize_staged_and_direct(m, width, zero).map_err(R4lalError::Invalid)?;
+    let direct_ops = compute_useful_logic_ops(&direct.gates);
+    let mut net = lower_rev_circuit_r4lal(&staged, &m.main.name)?;
+    net.metrics.useful_logic_ops = net.metrics.useful_logic_ops.min(direct_ops);
+    Ok(net)
 }
 
 #[doc = "Lower a built-in `Kernel` into its R-MIR module and verified 4-phase `R4lalNetlist`."]

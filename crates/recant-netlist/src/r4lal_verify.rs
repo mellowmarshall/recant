@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::adiabatic::ClockPhase;
-use crate::gates::{Bit, Graph, MAX_NODES};
 use crate::optical::RevGate;
 use crate::r4lal::{
     R4lalCell, R4lalCellKind, R4lalError, R4lalMetrics, R4lalNetlist, R4lalWire, R4lalWireCollapse,
 };
+use crate::r4lal_scratch::prove_scratch_outputs;
 
 const MAX_EXHAUSTIVE_FREE_BITS: usize = 12;
 
@@ -248,88 +248,6 @@ pub(crate) fn verify_zero_garbage(net: &R4lalNetlist) -> Result<(bool, usize), R
     }
     let dirty_count = dirty_mask.into_iter().filter(|&d| d).count();
     Ok((dirty_count == 0, dirty_count))
-}
-
-#[doc = "`a ∧ b` with one operand order, so swapped Toffoli controls share a node."]
-fn and_in_order(graph: &mut Graph, a: Bit, b: Bit) -> Bit {
-    let key = |bit| match bit {
-        Bit::Const(value) => (0, value),
-        Bit::Node { id, inv } => (id + 1, inv),
-    };
-    if key(b) < key(a) {
-        graph.and(b, a)
-    } else {
-        graph.and(a, b)
-    }
-}
-
-fn prove_scratch_outputs(net: &R4lalNetlist) -> Result<(bool, usize), R4lalError> {
-    let mut graph = Graph::default();
-    let zero = Bit::Const(false);
-    let mut bits = vec![None; net.wires.len()];
-    for (i, &w) in net.inputs.iter().enumerate() {
-        let var = i / net.width;
-        bits[w] = Some(if net.zero_vars.contains(&var) {
-            zero
-        } else {
-            graph.input(var, i % net.width)
-        });
-    }
-    for &w in &net.scratch_inputs {
-        bits[w] = Some(zero);
-    }
-    for cell in &net.cells {
-        let mut inputs = [zero; 3];
-        for (slot, &w) in inputs.iter_mut().zip(&cell.inputs) {
-            *slot = bits[w].ok_or_else(|| R4lalError::Invalid(format!("undriven wire {w}")))?;
-        }
-        let [a, b, c] = inputs;
-        let outputs = match cell.kind {
-            R4lalCellKind::Buf => inputs,
-            R4lalCellKind::Inv => [!a, zero, zero],
-            R4lalCellKind::Swap => [b, a, zero],
-            R4lalCellKind::Cnot => [a, graph.xor(b, a), zero],
-            R4lalCellKind::Toffoli => {
-                let enabled = and_in_order(&mut graph, a, b);
-                [a, b, graph.xor(c, enabled)]
-            }
-            R4lalCellKind::CuccaroMaj => {
-                let ab = graph.xor(b, a);
-                let ac = graph.xor(c, a);
-                let carry = and_in_order(&mut graph, ab, ac);
-                [graph.xor(a, carry), ab, ac]
-            }
-            R4lalCellKind::Fredkin => {
-                let diff = graph.xor(c, b);
-                let toggle = and_in_order(&mut graph, a, diff);
-                let left = graph.xor(b, toggle);
-                [a, left, graph.xor(diff, left)]
-            }
-            R4lalCellKind::CuccaroUma => {
-                let carry = and_in_order(&mut graph, b, c);
-                let first = graph.xor(a, carry);
-                let last = graph.xor(c, first);
-                [first, graph.xor(b, last), last]
-            }
-            R4lalCellKind::Mux => {
-                let diff = graph.xor(c, b);
-                let toggle = and_in_order(&mut graph, a, diff);
-                [a, graph.xor(b, toggle), diff]
-            }
-        };
-        for (&w, bit) in cell.outputs.iter().zip(outputs) {
-            bits[w] = Some(bit);
-        }
-        if graph.nodes.len() > MAX_NODES {
-            return Err(R4lalError::LimitExceeded("scratch proof nodes"));
-        }
-    }
-    let unknown = net
-        .scratch_outputs
-        .iter()
-        .filter(|&&w| bits[w] != Some(zero))
-        .count();
-    Ok((unknown == 0, unknown))
 }
 
 pub(crate) fn check_bijective_invariants(net: &R4lalNetlist) -> Result<(), R4lalError> {

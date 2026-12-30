@@ -393,4 +393,6 @@ pub struct AstaReport {
     pub violations: Vec<AstaViolation>,
     #[doc = "Fail-closed overall signoff status."]
     pub passed: bool,
+    #[doc = "Optional arithmetic contract tag (`exact_no_overflow` or `modular_wrap`)."]
+    pub arithmetic: Option<String>,
 }

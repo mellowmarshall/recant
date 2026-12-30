@@ -7,7 +7,7 @@
 //!   (`a < b`), returning a 1-bit Boolean word in bit 0 with 0 in upper bits.
 
 use crate::bits::{Word, ripple};
-use crate::gates::{Bit, Graph};
+use crate::gates::{Bit, Graph, MAX_NODES};
 
 fn add_prefix(
     g: &mut Graph,
@@ -189,4 +189,46 @@ pub fn less_than(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
         less_than_in_place(g, &mut buf)
     };
     bool_word(bit, n)
+}
+
+/// Modular product `(a * b) mod 2^n` over `n = a.len()` bits.
+pub fn mul(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Result<Word, String> {
+    debug_assert_eq!(a.len(), b.len());
+    let n = a.len();
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    if g.nodes.len() > MAX_NODES {
+        return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
+    }
+    let active = |w: &[Bit]| w.iter().filter(|&&bit| bit != Bit::Const(false)).count();
+    let (lhs, rhs) = if active(a) < active(b) {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    let mut acc: Option<Word> = None;
+    for (k, &rk) in rhs.iter().enumerate() {
+        if rk == Bit::Const(false) {
+            continue;
+        }
+        let mut pp = vec![Bit::Const(false); n];
+        for i in k..n {
+            pp[i] = g.and(lhs[i - k], rk);
+            if g.nodes.len() > MAX_NODES {
+                return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
+            }
+        }
+        if pp.iter().all(|&bit| bit == Bit::Const(false)) {
+            continue;
+        }
+        acc = Some(match acc {
+            None => pp,
+            Some(cur) => add(g, &cur, &pp, false),
+        });
+        if g.nodes.len() > MAX_NODES {
+            return Err(format!("netlist exceeded {MAX_NODES} gate nodes"));
+        }
+    }
+    Ok(acc.unwrap_or_else(|| vec![Bit::Const(false); n]))
 }

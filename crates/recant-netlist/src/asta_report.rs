@@ -28,6 +28,10 @@ pub fn asta_to_json(rep: &AstaReport) -> String {
     out.push_str(",\"provenance\":");
     push_json_escaped(&mut out, &rep.provenance);
     let _ = write!(out, ",\"passed\":{}", rep.passed);
+    if let Some(arith) = &rep.arithmetic {
+        out.push_str(",\"arithmetic\":");
+        push_json_escaped(&mut out, arith);
+    }
     let b = &rep.balance;
     let _ = write!(
         out,

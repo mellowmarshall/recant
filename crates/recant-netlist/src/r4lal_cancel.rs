@@ -1,4 +1,4 @@
-#![doc = "Polarity-aware O(N) commuting inverse gate cancellation for R4LAL-2W useful-op counting."]
+#![doc = "Polarity-aware fixed-point commuting inverse gate cancellation for R4LAL-2W useful-op counting."]
 
 use std::collections::HashMap;
 

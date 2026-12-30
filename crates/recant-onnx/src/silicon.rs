@@ -17,7 +17,7 @@ use crate::silicon_eval::{eval_program_dir, width_mask};
 use crate::silicon_revnet;
 use crate::silicon_transformer_emit;
 use crate::silicon_transformer_parse;
-use crate::silicon_validate::validate_silicon_model;
+use crate::silicon_validate::{validate_exact_float_scales, validate_silicon_model};
 
 pub use crate::silicon_attn::{eval_rev_attention_modular, eval_rev_transformer_modular};
 pub use crate::silicon_eval::eval_chain_modular;
@@ -398,6 +398,9 @@ pub fn import(bytes: &[u8], opts: SiliconOptions) -> Result<SiliconProgram, Impo
     opts.validate()?;
     let model = proto::model(bytes)?;
     validate_silicon_model(&model)?;
+    if opts.overflow == SiliconOverflow::Exact {
+        validate_exact_float_scales(&model.graph)?;
+    }
     match opts.target {
         SiliconTarget::Linear => {
             let layers = crate::linear::parse(&model)?;

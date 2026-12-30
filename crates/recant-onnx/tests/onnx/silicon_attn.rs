@@ -2053,3 +2053,217 @@ fn strict_onnx_split_opset_schema_validation_on_stream_and_head_splits() {
     assert!(silicon::import(&build_stream_split(18, true, None), wrap).is_ok());
     assert!(silicon::import(&build_head_split(18, true, None), wrap).is_ok());
 }
+
+#[test]
+fn exact_rejects_rounded_pow2_weight_scale_overflowing_revnet_scale_aliased_opsets_and_bad_attr_type()
+ {
+    let tiny = f32::from_bits(0x0080_0000);
+    let sw_adj = f32::from_bits((2.0 * tiny).to_bits() - 1);
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    add_qdq_pair(&mut nodes, &mut inits, "dqx", ("x", "xf"), (0.5, 0), false);
+    for (tag, sw_val, out_s) in [("q", 1.0f32, 0.5f32), ("k", 1.0, 0.5), ("v", sw_adj, tiny)] {
+        let wn = format!("{tag}w");
+        let wf = format!("{tag}wf");
+        let mm = format!("{tag}mm");
+        let qi = format!("{tag}i");
+        let df = format!("{tag}f");
+        inits.push(tensor_i8(&wn, &[1, 1], &[1]));
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            &format!("dw_{tag}"),
+            (&wn, &wf),
+            (sw_val, 0),
+            false,
+        );
+        nodes.push(node(
+            "MatMul",
+            &format!("mm_{tag}"),
+            &["xf", &wf],
+            &[&mm],
+            vec![],
+        ));
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            &format!("q_{tag}"),
+            (&mm, &qi),
+            (out_s, 0),
+            true,
+        );
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            &format!("d_{tag}"),
+            (&qi, &df),
+            (out_s, 0),
+            false,
+        );
+    }
+    nodes.push(node(
+        "Transpose",
+        "tk",
+        &["kf"],
+        &["kt"],
+        vec![attr_ints("perm", &[0, 2, 1])],
+    ));
+    nodes.push(node("MatMul", "sc", &["qf", "kt"], &["scores"], vec![]));
+    nodes.push(node("Relu", "rl", &["scores"], &["aw"], vec![]));
+    nodes.push(node("MatMul", "av", &["aw", "vf"], &["ctx"], vec![]));
+    inits.push(tensor_f32("divc", &[], &[tiny * 0.25]));
+    nodes.push(node("Div", "dv", &["ctx", "divc"], &["dv_out"], vec![]));
+    nodes.push(node("Floor", "fl", &["dv_out"], &["fl_out"], vec![]));
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "qy",
+        ("fl_out", "y"),
+        (1.0, 0),
+        true,
+    );
+    let rounded_sw_onnx = build_model_opset(
+        vec![value_info("x", INT8, &[1, 1, 1])],
+        vec![value_info("y", INT8, &[1, 1, 1])],
+        inits,
+        nodes,
+        14,
+    );
+    let exact_opts = SiliconOptions::new(16)
+        .with_target(SiliconTarget::RevAttention)
+        .with_input_range(0, 1);
+    let err_sw = silicon::import(&rounded_sw_onnx, exact_opts)
+        .expect_err("non-pow2 weight scale whose product rounds to pow2 must fail closed in Exact")
+        .to_string();
+    assert!(
+        err_sw.contains("power-of-two"),
+        "expected float32 pow2 refusal, got: {err_sw}"
+    );
+
+    let max_pow2 = f32::from_bits(0x7f00_0000);
+    let mut r_inits = Vec::new();
+    let mut r_nodes = Vec::new();
+    r_nodes.push(node(
+        "Split",
+        "sp",
+        &["x"],
+        &["a", "b"],
+        vec![attr_i("axis", 1)],
+    ));
+    for (tag, inp, dst, out, wval) in [("f", "b", "a", "a1", 1i8), ("g", "a1", "b", "b1", 0i8)] {
+        let xf = format!("{tag}xf");
+        let wn = format!("{tag}w");
+        let wf = format!("{tag}wf");
+        let mm = format!("{tag}mm");
+        let yi = format!("{tag}i");
+        add_qdq_pair(
+            &mut r_nodes,
+            &mut r_inits,
+            &format!("d_{tag}"),
+            (inp, &xf),
+            (max_pow2, 0),
+            false,
+        );
+        r_inits.push(tensor_i8(&wn, &[1, 1], &[wval]));
+        add_qdq_pair(
+            &mut r_nodes,
+            &mut r_inits,
+            &format!("dw_{tag}"),
+            (&wn, &wf),
+            (1.0, 0),
+            false,
+        );
+        r_nodes.push(node(
+            "MatMul",
+            &format!("mm_{tag}"),
+            &[&xf, &wf],
+            &[&mm],
+            vec![],
+        ));
+        add_qdq_pair(
+            &mut r_nodes,
+            &mut r_inits,
+            &format!("q_{tag}"),
+            (&mm, &yi),
+            (max_pow2, 0),
+            true,
+        );
+        r_nodes.push(node(
+            "Add",
+            &format!("add_{tag}"),
+            &[dst, &yi],
+            &[out],
+            vec![],
+        ));
+    }
+    r_nodes.push(node(
+        "Concat",
+        "cat",
+        &["a1", "b1"],
+        &["y"],
+        vec![attr_i("axis", 1)],
+    ));
+    let revnet_overflow_scale = build_model_opset(
+        vec![value_info("x", INT8, &[1, 2])],
+        vec![value_info("y", INT8, &[1, 2])],
+        r_inits,
+        r_nodes,
+        14,
+    );
+    let err_rn = silicon::import(
+        &revnet_overflow_scale,
+        SiliconOptions::new(8)
+            .with_target(SiliconTarget::RevNet)
+            .with_input_range(0, 2),
+    )
+    .expect_err("2^127 RevNet scale overflowing float32 must fail closed in Exact")
+    .to_string();
+    assert!(
+        err_rn.contains("power-of-two"),
+        "expected float32 headroom refusal, got: {err_rn}"
+    );
+
+    use crate::import::{Msg, Raw, encode, text};
+    let g_bytes = encode(&Msg(vec![
+        (1, node("Relu", "r0", &["x"], &["y"], vec![])),
+        (2, text("g")),
+        (11, value_info("x", INT8, &[1, 2])),
+        (12, value_info("y", INT8, &[1, 2])),
+    ]));
+    let op1 = Raw::B(encode(&Msg(vec![(1, text("")), (2, Raw::V(14))])));
+    let op2 = Raw::B(encode(&Msg(vec![(1, text("ai.onnx")), (2, Raw::V(18))])));
+    let aliased = encode(&Msg(vec![
+        (1, Raw::V(8)),
+        (7, Raw::B(g_bytes)),
+        (8, op1.clone()),
+        (8, op2),
+    ]));
+    let err_alias = silicon::import(&aliased, SiliconOptions::new(8))
+        .expect_err("aliased default domain opsets '' and 'ai.onnx' must be rejected")
+        .to_string();
+    assert!(
+        err_alias.contains("opset import"),
+        "expected duplicate opset import error, got: {err_alias}"
+    );
+
+    let bad_attr = Raw::B(encode(&Msg(vec![
+        (1, text("axis")),
+        (3, Raw::V(1)),
+        (20, Raw::V(1)),
+    ])));
+    let sp_node = node("Split", "sp0", &["x"], &["a", "b"], vec![bad_attr]);
+    let bad_g = encode(&Msg(vec![
+        (1, sp_node),
+        (2, text("bad_attr_g")),
+        (11, value_info("x", INT8, &[1, 2])),
+        (12, value_info("a", INT8, &[1, 1])),
+    ]));
+    let bad_m = encode(&Msg(vec![(1, Raw::V(8)), (7, Raw::B(bad_g)), (8, op1)]));
+    let err_attr = silicon::import(&bad_m, SiliconOptions::new(8))
+        .expect_err("mismatched AttributeProto.type on Split axis must fail closed")
+        .to_string();
+    assert!(
+        err_attr.contains("axis"),
+        "expected Split axis attribute error, got: {err_attr}"
+    );
+}

@@ -2,6 +2,24 @@ use super::{CornerKind, CornerLoad, MAX_EXACT_HZ, OscScreenSpec, TankInput};
 use crate::Result;
 use recant_em3d::Family;
 use serde::Deserialize;
+use serde_json::Value;
+
+pub(crate) fn scale_pow10(val: f64, exp10: i32) -> f64 {
+    if !val.is_finite() || val == 0.0 || exp10 == 0 {
+        return val;
+    }
+    let formatted = format!("{val:e}");
+    let Some((mantissa, exp_str)) = formatted.split_once('e') else {
+        return val * 10_f64.powi(exp10);
+    };
+    let Ok(exp) = exp_str.parse::<i32>() else {
+        return val * 10_f64.powi(exp10);
+    };
+    let shifted = exp.saturating_add(exp10);
+    format!("{mantissa}e{shifted}")
+        .parse::<f64>()
+        .unwrap_or_else(|_| val * 10_f64.powi(exp10))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[doc = "Validated and normalized semiconductor node label for oscillator screening."]
@@ -211,21 +229,38 @@ struct RawCorner {
 #[serde(deny_unknown_fields)]
 struct RawOscSpec {
     node: String,
-    #[serde(default)]
-    family: Option<String>,
-    #[serde(default)]
-    plane: Option<String>,
+    family: String,
+    plane: String,
     tank: RawTank,
     corners: [RawCorner; 3],
 }
 
+fn ensure_named_objects(raw: &str) -> Result<()> {
+    let val: Value = serde_json::from_str(raw).map_err(|e| format!("invalid spec JSON: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or("invalid spec JSON: top-level specification must be a JSON object")?;
+    if !obj.get("tank").is_some_and(Value::is_object) {
+        return Err("invalid spec JSON: tank must be a JSON object".into());
+    }
+    let corners = obj
+        .get("corners")
+        .and_then(Value::as_array)
+        .ok_or("invalid spec JSON: corners must be an array of 3 JSON objects")?;
+    if corners.len() != 3 || !corners.iter().all(Value::is_object) {
+        return Err("invalid spec JSON: each corner entry must be a JSON object".into());
+    }
+    Ok(())
+}
+
 #[doc = "Parse a strict JSON oscillator screening specification, rejecting unknown or malformed fields."]
 pub fn parse_spec_json(raw: &str) -> Result<OscScreenSpec> {
+    ensure_named_objects(raw)?;
     let parsed: RawOscSpec =
         serde_json::from_str(raw).map_err(|e| format!("invalid spec JSON: {e}"))?;
     let node = OscNode::parse(&parsed.node)?;
-    let family = parsed.family.as_deref().map(OscFamily::parse).transpose()?;
-    let plane = parsed.plane.as_deref().map(OscPlane::parse).transpose()?;
+    let family = Some(OscFamily::parse(&parsed.family)?);
+    let plane = Some(OscPlane::parse(&parsed.plane)?);
     let tank = TankInput {
         l_eff_h: parsed.tank.l_eff_h,
         c_total_f: parsed.tank.c_total_f,

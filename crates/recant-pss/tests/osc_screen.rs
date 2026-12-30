@@ -185,6 +185,118 @@ fn osc_screen_cli_strict_json_rejects_unknown_malformed_and_fractional_hz() {
         .unwrap()
         .remove("gm_start_s");
     run_spec(root, &["--spec", "-"], &missing_gm, false);
+
+    for (key, bad_val) in [("family", Value::Null), ("plane", Value::Null)] {
+        let mut s = valid_spec(10_000_000, 0.08);
+        s[key] = bad_val;
+        run_spec(root, &["--spec", "-"], &s, false);
+    }
+    for key in ["family", "plane"] {
+        let mut s = valid_spec(10_000_000, 0.08);
+        s.as_object_mut().unwrap().remove(key);
+        run_spec(root, &["--spec", "-"], &s, false);
+    }
+
+    let valid = valid_spec(10_000_000, 0.08);
+    let tank_arr = json!([153.606e-9, 1.649e-9, 40.0, 10_000_000, 4, 1000]);
+    let corner_arr = json!(["TT", 27, 0.25, 4.12e-10, 1.9, 0.08, 8.7e-6]);
+    let root_arr = json!([
+        "gf180",
+        "Package",
+        "keepout",
+        valid["tank"],
+        valid["corners"]
+    ]);
+    run_spec(root, &["--spec", "-"], &root_arr, false);
+    let mut bad_tank = valid.clone();
+    bad_tank["tank"] = tank_arr;
+    run_spec(root, &["--spec", "-"], &bad_tank, false);
+    let mut bad_corner = valid;
+    bad_corner["corners"][0] = corner_arr;
+    run_spec(root, &["--spec", "-"], &bad_corner, false);
+}
+
+#[test]
+fn osc_screen_cli_exact_unit_conversion_hits_dead_rule_boundaries() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+
+    let lab_gm = tempdir().unwrap();
+    recant_lab::log_card(
+        lab_gm.path(),
+        json!({
+            "card_id": "OSC-GM51-EQ",
+            "domain": "simulation",
+            "kind": "DEAD",
+            "title": "Exact 51 mS boundary check",
+            "summary": "Ensure mS to S conversion hits exact 0.051 boundary",
+            "reopen_condition": "Increase gm above 51 mS",
+            "measured": {"match_rules": [{"all": [
+                {"field": "mode", "eq": "osc_screen"},
+                {"field": "corner", "eq": "TT"},
+                {"field": "gm_start_s", "lte": 0.051},
+                {"field": "gm_start_s", "eq": 0.051}
+            ]}]}
+        }),
+        None,
+    )
+    .unwrap();
+    let out_cli_gm = cli(root)
+        .args([
+            "--freq-mhz",
+            "10",
+            "--family",
+            "package",
+            "--plane",
+            "keepout",
+            "--node",
+            "gf180",
+            "--gm-start-ms",
+            "51",
+            "--lab-root",
+            lab_gm.path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_cli_gm.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out_cli_gm.stderr)
+            .unwrap()
+            .contains("blocked")
+    );
+
+    let lab_lc = tempdir().unwrap();
+    recant_lab::log_card(
+        lab_lc.path(),
+        json!({
+            "card_id": "OSC-L61-C1000",
+            "domain": "simulation",
+            "kind": "DEAD",
+            "title": "Exact L=61nH and C=1000pF boundary check",
+            "summary": "Ensure H->nH and F->pF conversions hit exact decimal boundaries",
+            "reopen_condition": "Use larger inductance or capacitance",
+            "measured": {"match_rules": [{"all": [
+                {"field": "mode", "eq": "osc_screen"},
+                {"field": "l_eff_nh", "lte": 61.0},
+                {"field": "c_total_pf", "lte": 1000.0}
+            ]}]}
+        }),
+        None,
+    )
+    .unwrap();
+    let mut lc_spec = valid_spec(20_000_000, 0.25);
+    lc_spec["tank"]["l_eff_h"] = json!(61e-9);
+    lc_spec["tank"]["c_total_f"] = json!(1e-9);
+    for c in lc_spec["corners"].as_array_mut().unwrap() {
+        c["c_core_f"] = json!(2.5e-10);
+    }
+    let (_, err_lc) = run_spec(
+        root,
+        &["--spec", "-", "--lab-root", lab_lc.path().to_str().unwrap()],
+        &lc_spec,
+        false,
+    );
+    assert!(err_lc.contains("blocked"), "{err_lc}");
 }
 
 #[test]
@@ -371,6 +483,20 @@ fn osc_screen_cli_calibrated_requires_gm_guards_plane_flags_and_fails_one_mhz_so
     assert_eq!(rep_1m["gm_source"], "explicit_cli_gm_start_ms");
     assert_eq!(rep_1m["startup_passed"], true);
     assert_eq!(rep_1m["low_q_collapse_risk"], true);
+    let reasons = rep_1m["collapse_reasons"].as_array().unwrap();
+    assert!(
+        reasons.iter().any(|r| {
+            let s = r.as_str().unwrap_or("");
+            s.contains("nonlinear harmonic pull unmodeled below Q 5")
+        }),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .all(|r| !r.as_str().unwrap_or("").contains("linear pull unmodeled")),
+        "{reasons:?}"
+    );
 
     let out22 = cli(root)
         .args([

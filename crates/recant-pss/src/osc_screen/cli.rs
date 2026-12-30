@@ -1,3 +1,4 @@
+use super::spec::scale_pow10;
 use super::{
     CornerResult, FREQ_PULL_MODEL, OscFamily, OscNode, OscPlane, OscScreenReport, OscScreenSpec,
     calibrated_spec, parse_mhz_to_exact_hz, parse_spec_json, screen,
@@ -206,8 +207,8 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
                     return Err("--height-um and --thickness-um must be positive finite".into());
                 }
                 ReferencePlane::SolidCopper {
-                    height_m: h_um * 1e-6,
-                    thickness_m: t_um * 1e-6,
+                    height_m: scale_pow10(h_um, -6),
+                    thickness_m: scale_pow10(t_um, -6),
                 }
             }
         };
@@ -215,7 +216,7 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
             Some(raw) => OscNode::parse(raw)?,
             None => OscNode::Gf180,
         };
-        let mut built = calibrated_spec(node, f_hz, fam, plane, gm_ms * 1e-3)?;
+        let mut built = calibrated_spec(node, f_hz, fam, plane, scale_pow10(gm_ms, -3))?;
         built.gm_source = "explicit_cli_gm_start_ms".into();
         built
     };

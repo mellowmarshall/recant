@@ -141,7 +141,7 @@ pub(super) fn evaluate_corner(
     }
     if q_loaded < MIN_LOADED_Q_RISK {
         risk_reasons.push(format!(
-            "{}: severe low-Q collapse risk (Q_loaded {:.3} < {:.1}; linear pull unmodeled below Q 5)",
+            "{}: severe low-Q collapse risk (Q_loaded {:.3} < {:.1}; nonlinear harmonic pull unmodeled below Q 5)",
             load.corner.as_str(),
             q_loaded,
             MIN_LOADED_Q_RISK

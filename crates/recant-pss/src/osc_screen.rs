@@ -396,8 +396,8 @@ fn screen_params(spec: &OscScreenSpec, load: &CornerLoad) -> Value {
         "temp_c": load.temp_c,
         "gm_start_s": load.gm_start_s,
         "q_eff": spec.tank.q_eff,
-        "l_eff_nh": spec.tank.l_eff_h * 1e9,
-        "c_total_pf": spec.tank.c_total_f * 1e12,
+        "l_eff_nh": spec::scale_pow10(spec.tank.l_eff_h, 9),
+        "c_total_pf": spec::scale_pow10(spec.tank.c_total_f, 12),
         "r_on_ohm": load.r_on_eff_ohm,
         "v_swing_v": load.v_swing_v,
         "phases": spec.tank.phases,
@@ -426,6 +426,11 @@ pub fn screen(
     let db = lab_root.map(|path| path.join("lab.db"));
     let lab = search::retry_screen(db.as_deref(), workspace)?;
     if let Some(lab) = &lab {
+        if spec.family.is_none() || spec.plane.is_none() {
+            return Err(
+                "lab screening requires explicit coil family and reference plane labels".into(),
+            );
+        }
         let mut ordered = BTreeMap::new();
         for &load in &spec.corners {
             ordered.insert(load.corner, load);

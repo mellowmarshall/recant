@@ -392,6 +392,20 @@ fn lab_retry_screening_checks_electrical_identity_exact_hz_and_mirrors() {
     assert!(screen(&at_10m, root, Some(hz_lab.path())).is_ok());
     at_10m.tank.f_target_hz = 10_000_001;
     assert!(screen(&at_10m, root, Some(hz_lab.path())).is_err());
+
+    let mut no_family = sample_spec(50.0, 0.08);
+    no_family.family = None;
+    let err = screen(&no_family, root, Some(lab.path())).unwrap_err();
+    assert!(err.contains("explicit coil family"), "{err}");
+
+    let mut no_plane = sample_spec(50.0, 0.08);
+    no_plane.plane = None;
+    let err = screen(&no_plane, root, Some(lab.path())).unwrap_err();
+    assert!(err.contains("explicit coil family"), "{err}");
+
+    assert_eq!(spec::scale_pow10(51.0, -3), 0.051);
+    assert_eq!(spec::scale_pow10(61e-9, 9), 61.0);
+    assert_eq!(spec::scale_pow10(1e-9, 12), 1000.0);
 }
 
 #[test]

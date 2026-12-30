@@ -1,23 +1,31 @@
 mod asta_parse;
 mod asta_types;
+mod asta_validate;
 mod cli;
+mod gates;
 mod lab;
 mod physics;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_gates;
 
 use crate::Result;
-use crate::osc_screen::{MIN_STARTUP_MARGIN, OscFamily, OscPlane};
+use crate::osc_screen::{CornerKind, OscFamily, OscPlane};
 pub use asta_parse::{MAX_ASTA_BYTES, parse_asta_json, read_asta_input};
 pub use asta_types::{AstaBalance, AstaCorner, AstaGalsCdc, AstaInput, AstaNode, AstaResonantQ};
+pub use asta_validate::ASTA_MAX_RC_TO_TRAMP;
 pub(crate) use cli::cli;
+pub use gates::{MAX_OPERATING_FREQ_PULL, MAX_OPERATING_RC_TO_TRAMP};
 pub use lab::LabLogReceipt;
 pub use physics::{
-    CoilSummary, DATA_MODULATION_WARN_RATIO, SiliconCornerResult, derive_r_on_macro_ohm,
-    size_macro_array,
+    CoilSummary, DATA_MODULATION_WARN_RATIO, SiliconCornerResult, TANK_LOSS_CONVENTION,
+    derive_r_on_macro_ohm, size_macro_array,
 };
 use recant_em3d::{Performance, ReferencePlane, evaluate_with_plane, optimize_family};
 use std::path::Path;
+
+const V_SWING_REF_TOL_V: f64 = 1e-6;
 
 #[doc = "Input parameters for coupled post-layout A-STA silicon-to-coil co-design."]
 #[derive(Clone, Debug, PartialEq)]
@@ -32,13 +40,36 @@ pub struct SiliconCodesignInput {
     pub plane: ReferencePlane,
     #[doc = "Explicit TT startup transconductance gm_start_tt_s in siemens."]
     pub gm_start_tt_s: f64,
-    #[doc = "Optional operating peak-to-peak clock voltage swing override in volts."]
+    #[doc = "Optional operating peak-to-peak clock voltage swing in volts (must match A-STA V_ref)."]
     pub v_swing_v: Option<f64>,
     #[doc = "Provenance label for the supplied startup transconductance."]
     pub gm_source: String,
+    pub(crate) exact_plane_um: Option<(u64, f64, u64, f64)>,
 }
 
 impl SiliconCodesignInput {
+    #[doc = "Construct a coupled input with default plane-micron conversion."]
+    pub fn new(
+        asta: AstaInput,
+        f_target_hz: u64,
+        family: OscFamily,
+        plane: ReferencePlane,
+        gm_start_tt_s: f64,
+        v_swing_v: Option<f64>,
+        gm_source: impl Into<String>,
+    ) -> Self {
+        Self {
+            asta,
+            f_target_hz,
+            family,
+            plane,
+            gm_start_tt_s,
+            v_swing_v,
+            gm_source: gm_source.into(),
+            exact_plane_um: None,
+        }
+    }
+
     #[doc = "Canonical lowercase plane label for reports and recant-lab screening."]
     pub const fn plane_label(&self) -> OscPlane {
         match self.plane {
@@ -47,10 +78,16 @@ impl SiliconCodesignInput {
         }
     }
 
-    #[doc = "Resolved operating clock voltage swing in volts."]
+    #[doc = "Resolved operating clock voltage swing in volts, failing closed if it differs from V_ref."]
     pub fn resolved_v_swing_v(&self) -> Result<f64> {
-        let v = self.v_swing_v.unwrap_or_else(|| self.asta.node.ref_vdd_v());
+        let v_ref = self.asta.node.ref_vdd_v();
+        let v = self.v_swing_v.unwrap_or(v_ref);
         self.asta.node.validate_vdd(v)?;
+        if (v - v_ref).abs() > V_SWING_REF_TOL_V {
+            return Err(format!(
+                "v_swing_v {v} V differs from A-STA characterized V_ref {v_ref} V (|delta| > 1e-6 V); MOSFET R_on(V) and I_leak(V) are nonlinear in voltage, so supply an A-STA report characterized at {v} V"
+            ));
+        }
         Ok(v)
     }
 }
@@ -60,6 +97,8 @@ impl SiliconCodesignInput {
 pub struct SiliconCodesignReport {
     #[doc = "Validated source A-STA macro summary."]
     pub asta: AstaInput,
+    #[doc = "Canonical SHA-256 fingerprint of the full A-STA characterization payload."]
+    pub asta_fingerprint: String,
     #[doc = "Optimized EM3D coil geometry and exact port parameters."]
     pub coil: CoilSummary,
     #[doc = "Canonical exact integer target oscillation frequency in hertz."]
@@ -72,6 +111,8 @@ pub struct SiliconCodesignReport {
     pub gm_source: String,
     #[doc = "Maximum identical macros fitting within one tuned tank phase."]
     pub n_macros: u64,
+    #[doc = "Active sustainer overhead fraction extracted from A-STA."]
+    pub sustainer_overhead_frac: f64,
     #[doc = "Unloaded phase-lock upper bound 2 / Q_eff."]
     pub lock_limit_unloaded: f64,
     #[doc = "True when post_trim_delta_c_over_c < 2 / Q_eff strictly."]
@@ -84,19 +125,31 @@ pub struct SiliconCodesignReport {
     pub data_modulation_ratio_unloaded: f64,
     #[doc = "True when data_modulation_frac consumes at least half of unloaded lock bandwidth."]
     pub data_modulation_warning: bool,
+    #[doc = "Worst-corner operating adiabatic ramp ratio tau_node / T_ramp_op."]
+    pub worst_rc_to_tramp_op: f64,
+    #[doc = "Minimum recomputed operating charge-recovery slack across corners in seconds."]
+    pub min_recovery_slack_op_s: f64,
+    #[doc = "True when all corners satisfy operating A-STA timing (<= 0.12 and recovery slack >= 0)."]
+    pub timing_passed: bool,
+    #[doc = "True when all corners satisfy EM3D validity at f_osc, 2x SRF guard, and <= 5% pull."]
+    pub coil_srf_pull_passed: bool,
+    #[doc = "Diagnostic reasons for any failing pulled-f_osc EM3D/SRF/pull checks."]
+    pub srf_pull_reasons: Vec<String>,
     #[doc = "Inferred useful logic operations per macro cycle from A-STA."]
     pub useful_ops_inferred: f64,
     #[doc = "Inferred matched static CMOS reference energy per macro cycle in fJ."]
     pub cmos_ref_per_macro_fj: f64,
-    #[doc = "Worst-corner total coupled energy (dynamic + leakage + tank) per macro cycle in fJ."]
+    #[doc = "Corner with the highest sustainer-inclusive total coupled energy per macro."]
+    pub worst_energy_corner: CornerKind,
+    #[doc = "Worst-corner total coupled energy (dynamic + leakage + tank + sustainer) per macro in fJ."]
     pub worst_corner_total_per_macro_fj: f64,
-    #[doc = "Recomputed CMOS advantage ratio using the real EM3D coil Q_eff and coupled array energies."]
+    #[doc = "Recomputed CMOS advantage ratio using the real EM3D coil Q_eff and sustainer overhead."]
     pub cmos_advantage_recomputed_x: f64,
     #[doc = "Underlying autonomous oscillator margin screening report."]
     pub osc: crate::osc_screen::OscScreenReport,
     #[doc = "Per-corner coupled silicon-to-coil results in TT, SS, FF order."]
     pub corners: Vec<SiliconCornerResult>,
-    #[doc = "True when both phase-lock and Barkhausen startup gates pass."]
+    #[doc = "True when phase-lock, A-STA timing, EM3D/SRF/pull, and Barkhausen startup gates all pass."]
     pub passed: bool,
     #[doc = "Non-fatal physics warnings (such as high data modulation ratio)."]
     pub warnings: Vec<String>,
@@ -150,27 +203,17 @@ pub fn screen_and_log(
     let setup = physics::build_coupled_setup(input, &perf)?;
     lab::check_blocked(lab_screen.as_ref(), &input.asta, &setup)?;
     let mut report = physics::evaluate_from_setup(&input.asta, &setup)?;
-    if !report.lock_passed {
-        return Err(format!(
-            "phase-lock gate failed closed: post_trim_delta_c_over_c {:.6} >= 2/Q_eff {:.6} (Q_eff={:.3}, lock_margin_unloaded={:.6})",
-            report.asta.balance.post_trim_delta_c_over_c,
-            report.lock_limit_unloaded,
-            report.coil.q_eff,
-            report.lock_margin_unloaded
-        ));
-    }
-    if !report.osc.startup_passed {
-        return Err(format!(
-            "barkhausen startup margin failed closed: corner {} M_start={:.4} < {:.1}",
-            report.osc.worst_startup_corner.as_str(),
-            report.osc.min_startup_margin,
-            MIN_STARTUP_MARGIN
-        ));
-    }
+    gates::enforce_fail_closed_gates(&report)?;
     if log_lab {
         let target_root = lab_root.unwrap_or(workspace);
         let run_params = lab::run_screen_params(&input.asta, &setup);
-        report.lab_logged = Some(lab::log_verified_run(target_root, &report, &run_params)?);
+        let extra_screens = lab::extra_screen_params(&input.asta, &setup);
+        report.lab_logged = Some(lab::log_verified_run(
+            target_root,
+            &report,
+            &run_params,
+            &extra_screens,
+        )?);
     }
     Ok(report)
 }

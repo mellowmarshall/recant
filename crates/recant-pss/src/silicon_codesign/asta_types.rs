@@ -58,6 +58,15 @@ impl AstaNode {
         }
     }
 
+    #[doc = "Matched static CMOS reference energy per useful logic op in joules."]
+    pub const fn cmos_ref_j_per_op(self) -> f64 {
+        match self {
+            Self::Gf180Mcu5Lm9k => 220.0e-15,
+            Self::Gf22Fdx => 18.0e-15,
+            Self::Asap7 => 4.5e-15,
+        }
+    }
+
     #[doc = "Minimum supra-threshold operating supply voltage in volts."]
     pub const fn vdd_min_v(self) -> f64 {
         match self {
@@ -214,5 +223,14 @@ impl AstaInput {
             .trimmed_cap_f
             .into_iter()
             .fold(0.0_f64, f64::max)
+    }
+
+    #[doc = "Sustainer overhead fraction extracted from A-STA resonant_q summary."]
+    pub fn sustainer_overhead_frac(&self) -> f64 {
+        if self.resonant_q.tank_loss_j_per_op > 0.0 {
+            self.resonant_q.sustainer_overhead_j_per_op / self.resonant_q.tank_loss_j_per_op
+        } else {
+            0.0
+        }
     }
 }

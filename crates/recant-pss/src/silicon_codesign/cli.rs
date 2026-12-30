@@ -1,6 +1,6 @@
 use super::{
-    SiliconCodesignInput, SiliconCodesignReport, SiliconCornerResult, read_asta_input,
-    screen_and_log,
+    SiliconCodesignInput, SiliconCodesignReport, SiliconCornerResult, TANK_LOSS_CONVENTION,
+    read_asta_input, screen_and_log,
 };
 use crate::Result;
 use crate::osc_screen::{
@@ -14,9 +14,11 @@ const USAGE: &str = "recant-pss silicon-codesign --asta-json FILE|- --gm-start-m
   [--family air|pcb|package] [--plane keepout|solid] [--height-um H] [--thickness-um T]
   [--v-swing-v V] [--lab-root DIR] [--log-lab]
   Couple post-layout recant.asta.v1 silicon reports directly into exact Dodd-Deeds EM3D coils,
-  phase-lock (DeltaC/C < 2/Q_eff), Barkhausen startup closure (M_start >= 1.5) and recant-lab.
+  phase-lock (DeltaC/C < 2/Q_eff), operating A-STA timing (tau/T_ramp_op <= 0.12), pulled-f_osc
+  EM3D/SRF/pull checks (<= 5%), Barkhausen startup closure (M_start >= 1.5), and recant-lab.
   Requires explicit --asta-json and --gm-start-ms.
   --height-um and --thickness-um require --plane solid.
+  --v-swing-v must match the A-STA characterized V_ref within 1e-6 V.
   Uses the local lab.db when present. An explicit DIR must contain lab.db unless --log-lab initializes a clean cold directory.";
 
 impl SiliconCornerResult {
@@ -46,9 +48,16 @@ impl SiliconCornerResult {
             "i_leak_array_a": self.i_leak_array_a,
             "v_swing_v": self.v_swing_v,
             "lock_margin_loaded": self.lock_margin_loaded,
+            "rc_to_tramp_op": self.rc_to_tramp_op,
+            "recovery_slack_op_s": self.recovery_slack_op_s,
+            "timing_ok": self.timing_ok,
+            "em3d_f_srf_at_osc_hz": self.em3d_f_srf_at_osc_hz,
+            "srf_pull_ok": self.srf_pull_ok,
+            "srf_pull_reason": self.srf_pull_reason,
             "e_macro_dynamic_fj": self.e_macro_dynamic_fj,
             "e_macro_leakage_fj": self.e_macro_leakage_fj,
             "e_tank_per_macro_fj": self.e_tank_per_macro_fj,
+            "e_sustainer_per_macro_fj": self.e_sustainer_per_macro_fj,
             "e_total_per_macro_fj": self.e_total_per_macro_fj,
             "asta_ref_dynamic_fj": self.asta_ref_dynamic_fj,
             "asta_ref_leakage_fj": self.asta_ref_leakage_fj,
@@ -69,6 +78,7 @@ impl SiliconCodesignReport {
                 "pdk": self.asta.node.pdk_str(),
                 "provenance": self.asta.provenance,
                 "arithmetic": self.asta.arithmetic,
+                "asta_fingerprint": self.asta_fingerprint,
                 "f_ref_hz": self.asta.node.ref_freq_hz(),
                 "v_ref_v": self.asta.node.ref_vdd_v(),
                 "c_macro_phase_f": self.asta.c_macro_phase_f(),
@@ -104,6 +114,8 @@ impl SiliconCodesignReport {
             "gm_start_tt_s": self.gm_start_tt_s,
             "gm_source": self.gm_source,
             "freq_pull_model": FREQ_PULL_MODEL,
+            "tank_loss_convention": TANK_LOSS_CONVENTION,
+            "sustainer_overhead_frac": self.sustainer_overhead_frac,
             "n_macros": self.n_macros,
             "lock_limit_unloaded": self.lock_limit_unloaded,
             "lock_passed": self.lock_passed,
@@ -112,11 +124,16 @@ impl SiliconCodesignReport {
             "data_modulation_frac": self.asta.balance.data_modulation_frac,
             "data_modulation_ratio_unloaded": self.data_modulation_ratio_unloaded,
             "data_modulation_warning": self.data_modulation_warning,
+            "worst_rc_to_tramp_op": self.worst_rc_to_tramp_op,
+            "min_recovery_slack_op_s": self.min_recovery_slack_op_s,
+            "timing_passed": self.timing_passed,
+            "coil_srf_pull_passed": self.coil_srf_pull_passed,
+            "srf_pull_reasons": self.srf_pull_reasons,
             "startup_passed": self.osc.startup_passed,
             "passed": self.passed,
             "min_startup_margin": self.osc.min_startup_margin,
             "worst_startup_corner": self.osc.worst_startup_corner.as_str(),
-            "worst_energy_corner": self.osc.worst_energy_corner.as_str(),
+            "worst_energy_corner": self.worst_energy_corner.as_str(),
             "max_abs_freq_pull": self.osc.max_abs_freq_pull,
             "corner_freq_spread": self.osc.corner_freq_spread,
             "low_q_collapse_risk": self.osc.low_q_collapse_risk,
@@ -209,26 +226,40 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     if plane_mode != OscPlane::Solid && (height_um_raw.is_some() || thickness_um_raw.is_some()) {
         return Err("--height-um and --thickness-um require --plane solid".into());
     }
-    let plane = match plane_mode {
-        OscPlane::KeepOut => ReferencePlane::KeepOut,
+    let (plane, exact_plane_um) = match plane_mode {
+        OscPlane::KeepOut => (ReferencePlane::KeepOut, None),
         OscPlane::Solid => {
             let default_h_um = if fam == OscFamily::Package {
                 250.0
             } else {
                 1600.0
             };
-            let height_m = match height_um_raw.as_deref() {
-                Some(raw) => parse_pos_scaled(raw, -6, "--height-um")?,
-                None => default_h_um / 1_000_000.0,
+            let (height_um, height_m) = match height_um_raw.as_deref() {
+                Some(raw) => (
+                    parse_pos_scaled(raw, 0, "--height-um")?,
+                    parse_pos_scaled(raw, -6, "--height-um")?,
+                ),
+                None => (default_h_um, default_h_um / 1_000_000.0),
             };
-            let thickness_m = match thickness_um_raw.as_deref() {
-                Some(raw) => parse_pos_scaled(raw, -6, "--thickness-um")?,
-                None => 35.0 / 1_000_000.0,
+            let (thickness_um, thickness_m) = match thickness_um_raw.as_deref() {
+                Some(raw) => (
+                    parse_pos_scaled(raw, 0, "--thickness-um")?,
+                    parse_pos_scaled(raw, -6, "--thickness-um")?,
+                ),
+                None => (35.0, 35.0 / 1_000_000.0),
             };
-            ReferencePlane::SolidCopper {
-                height_m,
-                thickness_m,
-            }
+            (
+                ReferencePlane::SolidCopper {
+                    height_m,
+                    thickness_m,
+                },
+                Some((
+                    height_m.to_bits(),
+                    height_um,
+                    thickness_m.to_bits(),
+                    thickness_um,
+                )),
+            )
         }
     };
     let v_swing_v = match v_swing_v_raw.as_deref() {
@@ -244,6 +275,7 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
         gm_start_tt_s,
         v_swing_v,
         gm_source: "explicit_cli_gm_start_ms".into(),
+        exact_plane_um,
     };
     let workspace = env::current_dir().map_err(|e| e.to_string())?;
     Ok(

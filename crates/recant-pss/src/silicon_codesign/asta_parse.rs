@@ -1,4 +1,5 @@
 use super::asta_types::{AstaBalance, AstaCorner, AstaGalsCdc, AstaInput, AstaNode, AstaResonantQ};
+use super::asta_validate::validate_asta_consistency;
 use crate::Result;
 use crate::osc_screen::CornerKind;
 use serde::Deserialize;
@@ -403,7 +404,7 @@ pub fn parse_asta_json(raw: &str) -> Result<AstaInput> {
             passed: g.passed,
         });
     }
-    Ok(AstaInput {
+    let asta = AstaInput {
         name,
         node,
         provenance,
@@ -414,7 +415,9 @@ pub fn parse_asta_json(raw: &str) -> Result<AstaInput> {
         resonant_q,
         corners,
         gals_cdc,
-    })
+    };
+    validate_asta_consistency(&asta)?;
+    Ok(asta)
 }
 
 #[doc = "Read and validate recant.asta.v1 JSON from a regular file path or stdin (`-`), bounded to 4 MiB."]

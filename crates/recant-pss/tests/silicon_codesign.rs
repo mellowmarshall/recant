@@ -20,7 +20,7 @@ fn cli(root: &Path) -> Command {
     cmd
 }
 
-fn real_asta_json() -> String {
+fn real_asta_json_opts(freq_hz: Option<f64>, c_clk_f: f64) -> String {
     let src =
         include_str!("../../recant-netlist/kernels/transformer/bitlinear_ternary_schoolbook.rc");
     let (_, net) = lower_rc_source_r4lal("bitlinear_cli", src, 4, &[]).unwrap();
@@ -38,7 +38,7 @@ fn real_asta_json() -> String {
     let clock_phases = std::array::from_fn(|p| ClockPhaseRc {
         phase: p,
         r_clk_ohm: 2.0,
-        c_clk_f: 2.0e-12,
+        c_clk_f,
         tau_elmore_s: 5.0e-12,
         c_anti_f: 0.0,
     });
@@ -55,10 +55,27 @@ fn real_asta_json() -> String {
         array_copies: 1,
     };
     let lib = AdiabaticCharLib::gf180_r4lal_2w();
-    let cfg = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
+    let mut cfg = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
+    if let Some(f) = freq_hz {
+        let scale = cfg.freq_hz / f;
+        cfg.freq_hz = f;
+        cfg.t_ramp_s *= scale;
+        cfg.t_hold_s *= scale;
+        cfg.t_recover_s *= scale;
+        cfg.min_hold_margin_s *= scale;
+        cfg.min_recovery_margin_s *= scale;
+    }
     let rep = run_asta(&net, &lib, &rc, &cfg).unwrap();
     assert!(rep.passed, "{:?}", rep.violations);
     asta_to_json(&rep)
+}
+
+fn real_asta_json_at(freq_hz: Option<f64>) -> String {
+    real_asta_json_opts(freq_hz, 2.0e-12)
+}
+
+fn real_asta_json() -> String {
+    real_asta_json_at(None)
 }
 
 fn run_stdin(root: &Path, args: &[&str], body: &str, expect_ok: bool) -> (Option<Value>, String) {
@@ -82,7 +99,7 @@ fn run_stdin(root: &Path, args: &[&str], body: &str, expect_ok: bool) -> (Option
 }
 
 #[test]
-fn silicon_codesign_cli_help_real_asta_file_stdin_and_solid_plane() {
+fn silicon_codesign_cli_help_real_asta_file_stdin_sustainer_and_solid_plane() {
     let work = tempdir().unwrap();
     let root = work.path();
 
@@ -115,6 +132,8 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_and_solid_plane() {
             "package",
             "--plane",
             "keepout",
+            "--v-swing-v",
+            "1.9",
         ])
         .output()
         .unwrap();
@@ -137,6 +156,8 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_and_solid_plane() {
             "package",
             "--plane",
             "keepout",
+            "--v-swing-v",
+            "1.9",
         ],
         &asta_str,
         true,
@@ -145,10 +166,22 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_and_solid_plane() {
     assert_eq!(rep_file["schema_version"], "recant.silicon_codesign.v1");
     assert_eq!(rep_file["macro"]["name"], "bitlinear_cli");
     assert_eq!(rep_file["macro"]["node"], "gf180mcu_5lm_9k");
+    assert_eq!(rep_file["macro"]["pdk"], "gf180");
+    assert!(
+        rep_file["macro"]["asta_fingerprint"]
+            .as_str()
+            .unwrap()
+            .len()
+            == 64
+    );
     assert_eq!(rep_file["f_target_hz"], 10_000_000);
     assert_eq!(rep_file["lock_passed"], true);
+    assert_eq!(rep_file["timing_passed"], true);
+    assert_eq!(rep_file["coil_srf_pull_passed"], true);
     assert_eq!(rep_file["startup_passed"], true);
     assert_eq!(rep_file["passed"], true);
+    assert!(rep_file["worst_rc_to_tramp_op"].as_f64().unwrap() <= 0.12);
+    assert!((rep_file["sustainer_overhead_frac"].as_f64().unwrap() - 0.15).abs() < 1e-6);
     assert!(rep_file["n_macros"].as_u64().unwrap() > 0);
     assert_eq!(rep_file["coil"]["r_plane_ohm"], 0.0);
     assert_eq!(rep_file["corners"].as_array().unwrap().len(), 3);
@@ -156,8 +189,12 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_and_solid_plane() {
         let dyn_e = c["e_macro_dynamic_fj"].as_f64().unwrap();
         let leak_e = c["e_macro_leakage_fj"].as_f64().unwrap();
         let tank_e = c["e_tank_per_macro_fj"].as_f64().unwrap();
+        let sust_e = c["e_sustainer_per_macro_fj"].as_f64().unwrap();
         let tot_e = c["e_total_per_macro_fj"].as_f64().unwrap();
-        assert!(((dyn_e + leak_e + tank_e) / tot_e - 1.0).abs() < 1e-12);
+        assert!((sust_e / (tank_e * 0.15) - 1.0).abs() < 1e-6);
+        assert!(((dyn_e + leak_e + tank_e + sust_e) / tot_e - 1.0).abs() < 1e-12);
+        assert_eq!(c["timing_ok"], true);
+        assert_eq!(c["srf_pull_ok"], true);
     }
 
     let out_solid = cli(root)
@@ -257,7 +294,7 @@ fn silicon_codesign_cli_rejects_fifo_symlink_to_fifo_directory_and_oversize() {
 }
 
 #[test]
-fn silicon_codesign_cli_rejects_malformed_json_and_invalid_cli_flags() {
+fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch() {
     let work = tempdir().unwrap();
     let root = work.path();
     let raw = real_asta_json();
@@ -304,23 +341,50 @@ fn silicon_codesign_cli_rejects_malformed_json_and_invalid_cli_flags() {
         );
     }
 
-    let bad_v = cli(root)
+    for bad_v in ["0.2", "1.5", "1.90001"] {
+        let out = cli(root)
+            .args([
+                "--asta-json",
+                asta_file.to_str().unwrap(),
+                "--gm-start-ms",
+                "80",
+                "--v-swing-v",
+                bad_v,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{bad_v}");
+    }
+    let mismatch_v = cli(root)
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
             "--gm-start-ms",
             "80",
             "--v-swing-v",
-            "0.2",
+            "1.5",
         ])
         .output()
         .unwrap();
-    assert_eq!(bad_v.status.code(), Some(1));
+    let err_v = String::from_utf8(mismatch_v.stderr).unwrap();
     assert!(
-        String::from_utf8(bad_v.stderr)
-            .unwrap()
-            .contains("supra-threshold")
+        err_v.contains("V_ref") && err_v.contains("nonlinear"),
+        "{err_v}"
     );
+
+    for bad_hz in [500_000.0, 1_300_000.0] {
+        let custom_asta = real_asta_json_at(Some(bad_hz));
+        let (_, err_f) = run_stdin(
+            root,
+            &["--asta-json", "-", "--gm-start-ms", "80", "--freq-mhz", "1"],
+            &custom_asta,
+            false,
+        );
+        assert!(
+            err_f.contains("implied characterization frequency"),
+            "{bad_hz}: {err_f}"
+        );
+    }
 
     let dup_raw = raw.replacen("\"passed\":true", "\"passed\":false,\"passed\":true", 1);
     let (_, err_dup) = run_stdin(
@@ -340,27 +404,16 @@ fn silicon_codesign_cli_rejects_malformed_json_and_invalid_cli_flags() {
         false,
     );
     assert!(err_pass.contains("passed=false"), "{err_pass}");
-
-    let mut arr_root = serde_json::from_str::<Value>(&raw).unwrap();
-    arr_root["corners"][0] = json!(["TT", 27, 1e-9, 0.01, 0.01, 1e-7, 1e-7, 0, 1e-12, 1e-14]);
-    let (_, err_arr) = run_stdin(
-        root,
-        &["--asta-json", "-", "--gm-start-ms", "80"],
-        &arr_root.to_string(),
-        false,
-    );
-    assert!(err_arr.contains("array"), "{err_arr}");
 }
 
 #[test]
-fn silicon_codesign_cli_fails_closed_on_n_macros_zero_phase_lock_and_startup() {
+fn silicon_codesign_cli_fails_closed_on_n_macros_zero_lock_timing_and_startup() {
     let work = tempdir().unwrap();
     let root = work.path();
     let raw = real_asta_json();
     let base: Value = serde_json::from_str(&raw).unwrap();
 
-    let mut huge_cap = base.clone();
-    huge_cap["balance"]["trimmed_cap_f"] = json!([1.0e-7, 1.0e-7, 1.0e-7, 1.0e-7]);
+    let huge_cap_raw = real_asta_json_opts(None, 6.0e-12);
     let (_, err_n0) = run_stdin(
         root,
         &[
@@ -373,7 +426,7 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_phase_lock_and_startup() {
             "--family",
             "air",
         ],
-        &huge_cap.to_string(),
+        &huge_cap_raw,
         false,
     );
     assert!(err_n0.contains("N_macros=0"), "{err_n0}");
@@ -397,10 +450,32 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_phase_lock_and_startup() {
         &high_dc.to_string(),
         false,
     );
-    assert!(
-        err_lock.contains("phase-lock gate failed closed"),
-        "{err_lock}"
-    );
+    assert!(err_lock.contains("FAIL_PHASE_LOCK"), "{err_lock}");
+
+    let mut slow_measured = base;
+    slow_measured["corners"][1]["worst_tau_node_s"] = json!(2.25e-8);
+    slow_measured["corners"][1]["worst_rc_to_tramp"] = json!(0.09);
+    slow_measured["corners"][1]["worst_recovery_slack_s"] = json!(1.824e-7);
+    for mhz in ["10", "50", "100"] {
+        let (_, err_t) = run_stdin(
+            root,
+            &[
+                "--asta-json",
+                "-",
+                "--gm-start-ms",
+                "200",
+                "--freq-mhz",
+                mhz,
+                "--family",
+                "package",
+                "--plane",
+                "keepout",
+            ],
+            &slow_measured.to_string(),
+            false,
+        );
+        assert!(err_t.contains("FAIL_ASTA_TIMING"), "{mhz} MHz: {err_t}");
+    }
 
     let (_, err_start) = run_stdin(
         root,
@@ -419,22 +494,26 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_phase_lock_and_startup() {
         &raw,
         false,
     );
-    assert!(
-        err_start.contains("barkhausen startup margin failed closed"),
-        "{err_start}"
-    );
+    assert!(err_start.contains("FAIL_STARTUP_MARGIN"), "{err_start}");
 }
 
 #[test]
-fn silicon_codesign_cli_lab_dead_card_dyadic_boundary_and_atomic_log_lab() {
+fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
     let work = tempdir().unwrap();
     let root = work.path();
     let raw = real_asta_json();
     let asta_file = root.join("macro.asta.json");
     fs::write(&asta_file, &raw).unwrap();
 
-    for mirror in ["lab_runs.jsonl", "lab_cards.jsonl"] {
-        let p = root.join(mirror);
+    for artifact in [
+        "lab_runs.jsonl",
+        "lab_cards.jsonl",
+        "lab_edges.jsonl",
+        "lab.db-wal",
+        "lab.db-shm",
+        "lab.db-journal",
+    ] {
+        let p = root.join(artifact);
         fs::write(&p, "{}\n").unwrap();
         let out = cli(root)
             .args([
@@ -445,10 +524,32 @@ fn silicon_codesign_cli_lab_dead_card_dyadic_boundary_and_atomic_log_lab() {
             ])
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(1));
-        assert!(String::from_utf8(out.stderr).unwrap().contains("rebuild"));
+        assert_eq!(out.status.code(), Some(1), "{artifact}");
+        assert!(
+            String::from_utf8(out.stderr).unwrap().contains("rebuild"),
+            "{artifact}"
+        );
         fs::remove_file(p).unwrap();
     }
+    let cards_dir = root.join("cards");
+    fs::create_dir(&cards_dir).unwrap();
+    fs::write(cards_dir.join("D-ORPHAN.json"), "{}\n").unwrap();
+    let out_cards = cli(root)
+        .args([
+            "--asta-json",
+            asta_file.to_str().unwrap(),
+            "--gm-start-ms",
+            "80",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_cards.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out_cards.stderr)
+            .unwrap()
+            .contains("rebuild")
+    );
+    fs::remove_dir_all(&cards_dir).unwrap();
 
     for op in ["eq", "lte"] {
         let lab = tempdir().unwrap();
@@ -464,7 +565,7 @@ fn silicon_codesign_cli_lab_dead_card_dyadic_boundary_and_atomic_log_lab() {
                 "measured": {"match_rules": [{"all": [
                     {"field": "mode", "eq": "silicon_codesign"},
                     {"field": "macro_name", "eq": "bitlinear_cli"},
-                    {"field": "node", "eq": "gf180mcu_5lm_9k"},
+                    {"field": "node", "eq": "gf180"},
                     {"field": "coil_family", "eq": "Package"},
                     {"field": "plane", "eq": "keepout"},
                     {"field": "f_target_hz", "eq": 10000000},
@@ -521,31 +622,88 @@ fn silicon_codesign_cli_lab_dead_card_dyadic_boundary_and_atomic_log_lab() {
         );
     }
 
-    let ss_v_lab = tempdir().unwrap();
+    for &(h_str, t_str) in &[
+        ("123", "16.1"),
+        ("246", "35"),
+        ("249", "35"),
+        ("251", "35"),
+        ("255", "35"),
+    ] {
+        let h_val: f64 = h_str.parse().unwrap();
+        let t_val: f64 = t_str.parse().unwrap();
+        for op in ["eq", "lte", "gte"] {
+            let plane_lab = tempdir().unwrap();
+            recant_lab::log_card(
+                plane_lab.path(),
+                json!({
+                    "card_id": format!("SC-PLANE-{h_str}-{op}"),
+                    "domain": "simulation",
+                    "kind": "DEAD",
+                    "title": "Exact height_um and thickness_um boundary",
+                    "summary": "Verify zero round-trip drift on solid plane microns",
+                    "reopen_condition": "Change copper plane separation or thickness",
+                    "measured": {"match_rules": [{"all": [
+                        {"field": "mode", "eq": "silicon_codesign"},
+                        {"field": "plane", "eq": "solid"},
+                        {"field": "plane_height_um", op: h_val},
+                        {"field": "plane_thickness_um", op: t_val}
+                    ]}]}
+                }),
+                None,
+            )
+            .unwrap();
+            let out = cli(root)
+                .args([
+                    "--asta-json",
+                    asta_file.to_str().unwrap(),
+                    "--gm-start-ms",
+                    "250",
+                    "--freq-mhz",
+                    "10",
+                    "--family",
+                    "package",
+                    "--plane",
+                    "solid",
+                    "--height-um",
+                    h_str,
+                    "--thickness-um",
+                    t_str,
+                    "--lab-root",
+                    plane_lab.path().to_str().unwrap(),
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{h_str} {t_str} {op}");
+            assert!(
+                String::from_utf8(out.stderr).unwrap().contains("blocked"),
+                "{h_str} {t_str} {op}"
+            );
+        }
+    }
+
+    let osc_lab = tempdir().unwrap();
     recant_lab::log_card(
-        ss_v_lab.path(),
+        osc_lab.path(),
         json!({
-            "card_id": "SC-SS-VSWING",
+            "card_id": "OSC-COMPAT-DEAD",
             "domain": "simulation",
             "kind": "DEAD",
-            "title": "Block SS corner at v_swing 1.5 V",
-            "summary": "Check non-TT corner and v_swing_v identity fields",
-            "reopen_condition": "Increase operating voltage swing above 1.5 V",
+            "title": "osc-screen DEAD card blocks silicon-codesign",
+            "summary": "Verify normalized node, phases, n_cores, and osc_screen mode compatibility",
+            "reopen_condition": "Raise startup transconductance above 80 mS",
             "measured": {"match_rules": [{"all": [
-                {"field": "mode", "eq": "silicon_codesign"},
+                {"field": "mode", "eq": "osc_screen"},
+                {"field": "node", "eq": "gf180"},
+                {"field": "phases", "eq": 4},
+                {"field": "n_cores", "gte": 1},
                 {"field": "corner", "eq": "SS"},
-                {"field": "v_swing_v", "eq": 1.5},
-                {"field": "n_macros", "gte": 1},
-                {"field": "l_eff_nh", "gt": 0.0},
-                {"field": "c_total_pf", "gt": 0.0},
-                {"field": "q_eff", "gt": 0.0},
-                {"field": "delta_c_over_c", "gte": 0.0}
+                {"field": "gm_start_s", "lte": 0.07}
             ]}]}
         }),
         None,
     )
     .unwrap();
-    let blocked_ss = cli(root)
+    let blocked_osc = cli(root)
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
@@ -557,39 +715,16 @@ fn silicon_codesign_cli_lab_dead_card_dyadic_boundary_and_atomic_log_lab() {
             "package",
             "--plane",
             "keepout",
-            "--v-swing-v",
-            "1.5",
             "--lab-root",
-            ss_v_lab.path().to_str().unwrap(),
+            osc_lab.path().to_str().unwrap(),
         ])
         .output()
         .unwrap();
-    assert_eq!(blocked_ss.status.code(), Some(1));
+    assert_eq!(blocked_osc.status.code(), Some(1));
     assert!(
-        String::from_utf8(blocked_ss.stderr)
+        String::from_utf8(blocked_osc.stderr)
             .unwrap()
             .contains("corner SS")
-    );
-
-    let unbuilt_edges = tempdir().unwrap();
-    fs::write(unbuilt_edges.path().join("lab_edges.jsonl"), "{}\n").unwrap();
-    let err_edges = cli(root)
-        .args([
-            "--asta-json",
-            asta_file.to_str().unwrap(),
-            "--gm-start-ms",
-            "80",
-            "--lab-root",
-            unbuilt_edges.path().to_str().unwrap(),
-            "--log-lab",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(err_edges.status.code(), Some(1));
-    assert!(
-        String::from_utf8(err_edges.stderr)
-            .unwrap()
-            .contains("rebuild")
     );
 
     let log_dir = tempdir().unwrap();

@@ -17,12 +17,50 @@ pub struct LabLogReceipt {
     pub preserved: bool,
 }
 
+pub(super) fn compute_asta_fingerprint(
+    asta: &AstaInput,
+    gm_source: &str,
+    v_swing_v: f64,
+) -> Result<String> {
+    let corners: Vec<Value> = asta
+        .corners
+        .iter()
+        .map(|c| {
+            json!({
+                "corner": c.corner.as_str(),
+                "temp_c": c.temp_c,
+                "worst_tau_node_s": c.worst_tau_node_s,
+                "dynamic_energy_j_per_cycle": c.dynamic_energy_j_per_cycle,
+                "leakage_energy_j_per_cycle": c.leakage_energy_j_per_cycle,
+            })
+        })
+        .collect();
+    let payload = json!({
+        "name": asta.name,
+        "node": asta.node.as_str(),
+        "provenance": asta.provenance,
+        "arithmetic": asta.arithmetic,
+        "trimmed_cap_f": asta.balance.trimmed_cap_f,
+        "post_trim_delta_c_over_c": asta.balance.post_trim_delta_c_over_c,
+        "data_modulation_frac": asta.balance.data_modulation_frac,
+        "phase_skew_s": asta.phase_skew_s,
+        "gm_source": gm_source,
+        "v_swing_v": v_swing_v,
+        "corners": corners,
+    });
+    recant_lab::compute_params_hash(&payload)
+        .map_err(|e| format!("failed to compute asta_fingerprint: {e:#}"))
+}
+
 fn base_params(asta: &AstaInput, setup: &CoupledSetup) -> Value {
     let mut params = json!({
         "mode": "silicon_codesign",
         "macro_name": asta.name,
-        "node": asta.node.as_str(),
+        "node": asta.node.pdk_str(),
         "pdk": asta.node.pdk_str(),
+        "asta_node": asta.node.as_str(),
+        "asta_fingerprint": setup.asta_fingerprint,
+        "gm_source": setup.gm_source,
         "f_target_hz": setup.f_target_hz,
         "f_hz": setup.f_target_hz,
         "f_clk_hz": setup.f_target_hz,
@@ -32,15 +70,19 @@ fn base_params(asta: &AstaInput, setup: &CoupledSetup) -> Value {
         "q_eff": setup.coil.q_eff,
         "l_eff_nh": setup.coil.l_eff_nh,
         "c_total_pf": setup.coil.c_res_pf,
+        "phases": 4,
+        "n_cores": setup.n_macros,
         "n_macros": setup.n_macros,
         "delta_c_over_c": asta.balance.post_trim_delta_c_over_c,
         "v_swing_v": setup.v_swing_v,
     });
     if let Some(h) = setup.coil.plane_height_um {
         params["plane_height_um"] = json!(h);
+        params["height_um"] = json!(h);
     }
     if let Some(t) = setup.coil.plane_thickness_um {
         params["plane_thickness_um"] = json!(t);
+        params["thickness_um"] = json!(t);
     }
     params
 }
@@ -59,6 +101,40 @@ pub(super) fn corner_screen_params(
     params
 }
 
+fn osc_compat_screen_params(asta: &AstaInput, setup: &CoupledSetup, corner_idx: usize) -> Value {
+    let load = setup.spec.corners[corner_idx];
+    let mut params = json!({
+        "mode": "osc_screen",
+        "pdk": asta.node.pdk_str(),
+        "node": asta.node.pdk_str(),
+        "f_target_hz": setup.f_target_hz,
+        "f_hz": setup.f_target_hz,
+        "f_clk_hz": setup.f_target_hz,
+        "corner": load.corner.as_str(),
+        "temp_c": load.temp_c,
+        "gm_start_s": load.gm_start_s,
+        "q_eff": setup.coil.q_eff,
+        "l_eff_nh": setup.coil.l_eff_nh,
+        "c_total_pf": setup.coil.c_res_pf,
+        "r_on_ohm": load.r_on_eff_ohm,
+        "v_swing_v": load.v_swing_v,
+        "phases": 4,
+        "n_cores": setup.n_macros,
+        "coil_family": setup.coil.family.as_str(),
+        "family": setup.coil.family.as_str(),
+        "plane": setup.coil.plane.as_str(),
+    });
+    if let Some(h) = setup.coil.plane_height_um {
+        params["plane_height_um"] = json!(h);
+        params["height_um"] = json!(h);
+    }
+    if let Some(t) = setup.coil.plane_thickness_um {
+        params["plane_thickness_um"] = json!(t);
+        params["thickness_um"] = json!(t);
+    }
+    params
+}
+
 pub(super) fn run_screen_params(asta: &AstaInput, setup: &CoupledSetup) -> Value {
     let mut params = base_params(asta, setup);
     params["corner"] = json!("TT,SS,FF");
@@ -66,57 +142,13 @@ pub(super) fn run_screen_params(asta: &AstaInput, setup: &CoupledSetup) -> Value
     params
 }
 
-fn verify_clean_cold_dir(root: &Path) -> Result<()> {
-    for name in ["lab_runs.jsonl", "lab_cards.jsonl", "lab_edges.jsonl"] {
-        let mirror = root.join(name);
-        match mirror.symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Ok(meta)
-                if meta.is_file() && meta.len() == 0 && std::fs::File::open(&mirror).is_ok() => {}
-            _ => {
-                return Err(format!(
-                    "lab screening failed: lab.db missing and {name} is populated or unreadable, run recant-lab rebuild"
-                ));
-            }
-        }
+pub(super) fn extra_screen_params(asta: &AstaInput, setup: &CoupledSetup) -> Vec<Value> {
+    let mut out = Vec::with_capacity(6);
+    for idx in 0..3 {
+        out.push(corner_screen_params(asta, setup, idx));
+        out.push(osc_compat_screen_params(asta, setup, idx));
     }
-    for sidecar in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
-        match root.join(sidecar).symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            _ => {
-                return Err(format!(
-                    "lab screening failed: lab.db missing with orphaned {sidecar}, run recant-lab rebuild"
-                ));
-            }
-        }
-    }
-    let cards = root.join("cards");
-    match cards.symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Ok(meta) if meta.is_dir() => {
-            let entries = std::fs::read_dir(&cards).map_err(|_| {
-                "lab screening failed: lab.db missing with unreadable cards/, run recant-lab rebuild"
-            })?;
-            for entry in entries {
-                let p = entry
-                    .map_err(|_| {
-                        "lab screening failed: lab.db missing with unreadable cards/, run recant-lab rebuild"
-                    })?
-                    .path();
-                if p.extension().is_some_and(|e| e == "json") {
-                    return Err(
-                        "lab screening failed: lab.db missing with populated cards/*.json, run recant-lab rebuild"
-                            .into(),
-                    );
-                }
-            }
-            Ok(())
-        }
-        _ => Err(
-            "lab screening failed: lab.db missing with invalid cards/, run recant-lab rebuild"
-                .into(),
-        ),
-    }
+    out
 }
 
 pub(super) fn open_lab_screen(
@@ -132,7 +164,7 @@ pub(super) fn open_lab_screen(
     let db = root.join("lab.db");
     match db.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            verify_clean_cold_dir(root)?;
+            search::verify_clean_cold_dir(root)?;
             Ok(None)
         }
         _ => RetryScreen::open(&db)
@@ -150,18 +182,22 @@ pub(super) fn check_blocked(
         return Ok(());
     };
     for idx in 0..3 {
-        let params = corner_screen_params(asta, setup, idx);
-        if lab
-            .blocked(&params)
-            .map_err(|e| format!("lab screening failed: {e:#}"))?
-        {
-            return Err(format!(
-                "lab screening blocked silicon-codesign {} {} {} Hz corner {}",
-                asta.name,
-                asta.node.as_str(),
-                setup.f_target_hz,
-                setup.spec.corners[idx].corner.as_str()
-            ));
+        for params in [
+            corner_screen_params(asta, setup, idx),
+            osc_compat_screen_params(asta, setup, idx),
+        ] {
+            if lab
+                .blocked(&params)
+                .map_err(|e| format!("lab screening failed: {e:#}"))?
+            {
+                return Err(format!(
+                    "lab screening blocked silicon-codesign {} {} {} Hz corner {}",
+                    asta.name,
+                    asta.node.pdk_str(),
+                    setup.f_target_hz,
+                    setup.spec.corners[idx].corner.as_str()
+                ));
+            }
         }
     }
     let summary_params = run_screen_params(asta, setup);
@@ -172,7 +208,7 @@ pub(super) fn check_blocked(
         return Err(format!(
             "lab screening blocked silicon-codesign {} {} {} Hz",
             asta.name,
-            asta.node.as_str(),
+            asta.node.pdk_str(),
             setup.f_target_hz
         ));
     }
@@ -198,15 +234,17 @@ pub(super) fn log_verified_run(
     root: &Path,
     report: &SiliconCodesignReport,
     run_params: &Value,
+    extra_screens: &[Value],
 ) -> Result<LabLogReceipt> {
     let hash = recant_lab::compute_params_hash(run_params)
         .map_err(|e| format!("lab logging failed: {e:#}"))?;
     let run_id = format!(
-        "silicon-codesign-{}-{}-{}-{}hz-{}",
+        "silicon-codesign-{}-{}-{}-{}hz-{}-{}",
         sanitize_token(&report.asta.name),
         report.coil.family.as_str().to_ascii_lowercase(),
         report.coil.plane.as_str(),
         report.f_target_hz,
+        &report.asta_fingerprint[..8],
         &hash[..12]
     );
     let metrics = json!({
@@ -216,12 +254,16 @@ pub(super) fn log_verified_run(
         "r_s_ohm": report.coil.r_s_ohm,
         "r_plane_ohm": report.coil.r_plane_ohm,
         "srf_mhz": report.coil.srf_mhz,
+        "sustainer_overhead_frac": report.sustainer_overhead_frac,
         "lock_passed": report.lock_passed,
         "lock_margin_unloaded": report.lock_margin_unloaded,
         "lock_margin_loaded": report.lock_margin_loaded,
+        "worst_rc_to_tramp_op": report.worst_rc_to_tramp_op,
+        "timing_passed": report.timing_passed,
+        "coil_srf_pull_passed": report.coil_srf_pull_passed,
         "min_startup_margin": report.osc.min_startup_margin,
         "worst_startup_corner": report.osc.worst_startup_corner.as_str(),
-        "worst_energy_corner": report.osc.worst_energy_corner.as_str(),
+        "worst_energy_corner": report.worst_energy_corner.as_str(),
         "worst_corner_total_per_macro_fj": report.worst_corner_total_per_macro_fj,
         "cmos_advantage_recomputed_x": report.cmos_advantage_recomputed_x,
         "low_q_collapse_risk": report.osc.low_q_collapse_risk,
@@ -255,8 +297,9 @@ pub(super) fn log_verified_run(
         report.coil.family.as_str().to_ascii_lowercase(),
         report.coil.plane.as_str().to_string(),
     ];
-    let result = recant_lab::log_run_strict(root, raw, &tags, None)
-        .map_err(|e| format!("lab logging failed: {e:#}"))?;
+    let result =
+        recant_lab::log_run_strict_with_extra_screens(root, raw, extra_screens, &tags, None)
+            .map_err(|e| format!("lab logging failed: {e:#}"))?;
     Ok(LabLogReceipt {
         run_id,
         changed: result["changed"].as_bool().unwrap_or(false),

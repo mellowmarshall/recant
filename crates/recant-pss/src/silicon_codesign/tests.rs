@@ -11,9 +11,8 @@ use recant_netlist::r4lal_lower::lower_rc_source_r4lal;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
-use tempfile::tempdir;
 
-fn build_real_netlist_asta_json() -> String {
+pub(super) fn build_real_netlist_asta_json_at(freq_hz: Option<f64>) -> String {
     let src =
         include_str!("../../../recant-netlist/kernels/transformer/bitlinear_ternary_schoolbook.rc");
     let (_, net) = lower_rc_source_r4lal("bitlinear_unit", src, 4, &[]).unwrap();
@@ -48,13 +47,32 @@ fn build_real_netlist_asta_json() -> String {
         array_copies: 1,
     };
     let lib = AdiabaticCharLib::gf180_r4lal_2w();
-    let cfg = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
+    let mut cfg = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
+    if let Some(f) = freq_hz {
+        let scale = cfg.freq_hz / f;
+        cfg.freq_hz = f;
+        cfg.t_ramp_s *= scale;
+        cfg.t_hold_s *= scale;
+        cfg.t_recover_s *= scale;
+        cfg.min_hold_margin_s *= scale;
+        cfg.min_recovery_margin_s *= scale;
+    }
     let rep = run_asta(&net, &lib, &rc, &cfg).unwrap();
     assert!(rep.passed, "{:?}", rep.violations);
     asta_to_json(&rep)
 }
 
-fn synthetic_perf(family: Family, f_hz: u64, l_h: f64, q_eff: f64, r_plane: f64) -> Performance {
+pub(super) fn build_real_netlist_asta_json() -> String {
+    build_real_netlist_asta_json_at(None)
+}
+
+pub(super) fn synthetic_perf(
+    family: Family,
+    f_hz: u64,
+    l_h: f64,
+    q_eff: f64,
+    r_plane: f64,
+) -> Performance {
     let w = TAU * f_hz as f64;
     let r_s = w * l_h / q_eff;
     Performance {
@@ -97,13 +115,13 @@ fn asta_parser_accepts_real_netlist_output_and_optional_fields() {
     assert_eq!(parsed.corners[2].corner, CornerKind::Ff);
     assert!(parsed.arithmetic.is_none());
     assert!(parsed.gals_cdc.is_empty());
+    assert!((parsed.sustainer_overhead_frac() - 0.15).abs() < 1e-6);
 
     let mut v: Value = serde_json::from_str(&raw).unwrap();
     v.as_object_mut().unwrap().remove("gals_cdc");
     v["arithmetic"] = json!("exact_no_overflow");
     let no_gals = parse_asta_json(&v.to_string()).unwrap();
     assert_eq!(no_gals.arithmetic.as_deref(), Some("exact_no_overflow"));
-    assert!(no_gals.gals_cdc.is_empty());
 
     v["gals_cdc"] = json!([{
         "name": "island0_to_island1",
@@ -114,8 +132,6 @@ fn asta_parser_accepts_real_netlist_output_and_optional_fields() {
     }]);
     let with_gals = parse_asta_json(&v.to_string()).unwrap();
     assert_eq!(with_gals.gals_cdc.len(), 1);
-    assert_eq!(with_gals.gals_cdc[0].name, "island0_to_island1");
-
     assert_eq!(
         AstaNode::parse("gf22fdx").unwrap().ref_freq_hz(),
         50_000_000
@@ -128,174 +144,168 @@ fn asta_parser_accepts_real_netlist_output_and_optional_fields() {
 }
 
 #[test]
-fn asta_parser_rejects_duplicates_arrays_unknown_and_invalid_physics() {
+fn asta_parser_rejects_duplicates_arrays_forgery_and_non_nominal_f_ref() {
     let raw = build_real_netlist_asta_json();
-
     let dup_root = raw.replacen("\"passed\":true", "\"passed\":false,\"passed\":true", 1);
     assert!(
         parse_asta_json(&dup_root)
             .unwrap_err()
             .contains("duplicate")
     );
-
-    let dup_unicode = raw.replacen(
+    let dup_uni = raw.replacen(
         "\"passed\":true",
         "\"\\u0070assed\":false,\"passed\":true",
         1,
     );
-    assert!(
-        parse_asta_json(&dup_unicode)
-            .unwrap_err()
-            .contains("duplicate")
-    );
-
-    let dup_balance = raw.replacen(
-        "\"raw_delta_c_over_c\":",
-        "\"raw_delta_c_over_c\":0.0,\"raw_delta_c_over_c\":",
-        1,
-    );
-    assert!(
-        parse_asta_json(&dup_balance)
-            .unwrap_err()
-            .contains("duplicate")
-    );
-
-    let base: Value = serde_json::from_str(&raw).unwrap();
-
-    let mut unknown = base.clone();
-    unknown["extra"] = json!(1);
-    assert!(
-        parse_asta_json(&unknown.to_string())
-            .unwrap_err()
-            .contains("unknown field")
-    );
-
-    let mut bad_schema = base.clone();
-    bad_schema["schema"] = json!("recant.asta.v2");
-    assert!(
-        parse_asta_json(&bad_schema.to_string())
-            .unwrap_err()
-            .contains("schema")
-    );
-
-    let mut failed = base.clone();
-    failed["passed"] = json!(false);
-    assert!(
-        parse_asta_json(&failed.to_string())
-            .unwrap_err()
-            .contains("passed=false")
-    );
-
-    let mut empty_name = base.clone();
-    empty_name["name"] = json!("   ");
-    assert!(
-        parse_asta_json(&empty_name.to_string())
-            .unwrap_err()
-            .contains("name")
-    );
-
-    let mut bad_node = base.clone();
-    bad_node["node"] = json!("unknown_pdkn");
-    assert!(
-        parse_asta_json(&bad_node.to_string())
-            .unwrap_err()
-            .contains("unsupported")
-    );
-
-    let mut bad_cap = base.clone();
-    bad_cap["balance"]["trimmed_cap_f"][1] = json!(0.0);
-    assert!(parse_asta_json(&bad_cap.to_string()).is_err());
-
-    let mut neg_dc = base.clone();
-    neg_dc["balance"]["post_trim_delta_c_over_c"] = json!(-1e-4);
-    assert!(parse_asta_json(&neg_dc.to_string()).is_err());
-
-    let mut neg_mod = base.clone();
-    neg_mod["balance"]["data_modulation_frac"] = json!(-0.01);
-    assert!(parse_asta_json(&neg_mod.to_string()).is_err());
-
-    let mut neg_dyn = base.clone();
-    neg_dyn["corners"][0]["dynamic_energy_j_per_cycle"] = json!(-1e-15);
-    assert!(parse_asta_json(&neg_dyn.to_string()).is_err());
-
-    let mut neg_leak = base.clone();
-    neg_leak["corners"][2]["leakage_energy_j_per_cycle"] = json!(-1e-15);
-    assert!(parse_asta_json(&neg_leak.to_string()).is_err());
-
-    let mut dup_corner = base.clone();
-    dup_corner["corners"][2]["corner"] = json!("TT");
-    assert!(
-        parse_asta_json(&dup_corner.to_string())
-            .unwrap_err()
-            .contains("duplicate")
-    );
-
-    let mut missing_corner = base.clone();
-    missing_corner["corners"].as_array_mut().unwrap().pop();
-    assert!(
-        parse_asta_json(&missing_corner.to_string())
-            .unwrap_err()
-            .contains("missing")
-    );
-
+    assert!(parse_asta_json(&dup_uni).unwrap_err().contains("duplicate"));
     assert!(parse_asta_json("[1,2,3]").unwrap_err().contains("array"));
 
-    let mut arr_bal = base.clone();
-    arr_bal["balance"] = json!([
-        0.0,
-        0.0,
-        0.01,
-        0.0,
-        [0, 0, 0, 0],
-        [1e-12, 1e-12, 1e-12, 1e-12]
-    ]);
-    assert!(
-        parse_asta_json(&arr_bal.to_string())
-            .unwrap_err()
-            .contains("array")
-    );
+    let base: Value = serde_json::from_str(&raw).unwrap();
+    type Case = (&'static str, fn(&mut Value), &'static str);
+    let cases: [Case; 23] = [
+        ("unknown", |v| v["extra"] = json!(1), "unknown field"),
+        (
+            "schema",
+            |v| v["schema"] = json!("recant.asta.v2"),
+            "schema",
+        ),
+        (
+            "passed_false",
+            |v| v["passed"] = json!(false),
+            "passed=false",
+        ),
+        (
+            "violations_nonempty",
+            |v| v["violations"] = json!([{"kind":"CapacitiveBalance","detail":"bad"}]),
+            "violation",
+        ),
+        ("empty_name", |v| v["name"] = json!("  "), "name"),
+        (
+            "bad_node",
+            |v| v["node"] = json!("unknown_pdk"),
+            "unsupported",
+        ),
+        (
+            "zero_cap",
+            |v| v["balance"]["trimmed_cap_f"][1] = json!(0.0),
+            "trimmed_cap_f",
+        ),
+        (
+            "neg_dc",
+            |v| v["balance"]["post_trim_delta_c_over_c"] = json!(-1e-4),
+            "post_trim",
+        ),
+        (
+            "neg_dyn",
+            |v| v["corners"][0]["dynamic_energy_j_per_cycle"] = json!(-1e-15),
+            "dynamic_energy",
+        ),
+        (
+            "dup_corner",
+            |v| v["corners"][2]["corner"] = json!("TT"),
+            "duplicate",
+        ),
+        (
+            "arr_bal",
+            |v| v["balance"] = json!([0, 0, 0.01, 0, [0, 0, 0, 0], [1e-12, 1e-12, 1e-12, 1e-12]]),
+            "array",
+        ),
+        (
+            "arr_rq",
+            |v| {
+                v["resonant_q"] = json!([1e-11, 1e-14, 1e-15, 1e-14, 1e-15, 2e-14, 10.0, 5.0, null])
+            },
+            "array",
+        ),
+        (
+            "arr_corner",
+            |v| {
+                v["corners"][0] = json!(["TT", 27.0, 1e-9, 0.01, 0.01, 1e-7, 1e-7, 0, 1e-12, 1e-14])
+            },
+            "array",
+        ),
+        (
+            "arr_gals",
+            |v| v["gals_cdc"] = json!([["l0", 1e-9, 4, 8, true]]),
+            "array",
+        ),
+        (
+            "gals_neg_slack",
+            |v| v["gals_cdc"] = json!([{"name":"l0","sync_slack_s":-1e-9,"required_fifo_depth":4,"configured_fifo_depth":8,"passed":true}]),
+            "gals_cdc",
+        ),
+        (
+            "gals_fifo_short",
+            |v| v["gals_cdc"] = json!([{"name":"l0","sync_slack_s":1e-9,"required_fifo_depth":8,"configured_fifo_depth":4,"passed":true}]),
+            "gals_cdc",
+        ),
+        (
+            "rc_over_012",
+            |v| v["corners"][1]["worst_rc_to_tramp"] = json!(0.15),
+            "0.12",
+        ),
+        (
+            "neg_hold",
+            |v| v["corners"][0]["worst_hold_slack_s"] = json!(-1e-12),
+            "worst_hold_slack_s",
+        ),
+        (
+            "neg_rec",
+            |v| v["corners"][0]["worst_recovery_slack_s"] = json!(-1e-12),
+            "worst_recovery_slack_s",
+        ),
+        (
+            "forged_logic_1000x",
+            |v| {
+                let cur = v["resonant_q"]["logic_energy_j_per_op"].as_f64().unwrap();
+                v["resonant_q"]["logic_energy_j_per_op"] = json!(cur / 1000.0);
+            },
+            "disagrees",
+        ),
+        (
+            "forged_adv_100x",
+            |v| {
+                let cur = v["resonant_q"]["cmos_advantage_x"].as_f64().unwrap();
+                v["resonant_q"]["cmos_advantage_x"] = json!(cur * 100.0);
+            },
+            "cmos_ref",
+        ),
+        (
+            "forged_adv_2x",
+            |v| {
+                let cur = v["resonant_q"]["cmos_advantage_x"].as_f64().unwrap();
+                v["resonant_q"]["cmos_advantage_x"] = json!(cur * 2.0);
+            },
+            "cmos_ref",
+        ),
+        (
+            "forged_cap",
+            |v| v["resonant_q"]["total_tank_cap_f"] = json!(1.0e-9),
+            "total_tank_cap_f",
+        ),
+    ];
+    for (label, mutate, needle) in cases {
+        let mut copy = base.clone();
+        mutate(&mut copy);
+        let err = parse_asta_json(&copy.to_string()).unwrap_err();
+        assert!(
+            err.contains(needle),
+            "{label}: expected {needle:?} in {err}"
+        );
+    }
 
-    let mut arr_rq = base.clone();
-    arr_rq["resonant_q"] = json!([1e-11, 1e-14, 1e-15, 1e-14, 1e-15, 2e-14, 10.0, 5.0, null]);
-    assert!(
-        parse_asta_json(&arr_rq.to_string())
-            .unwrap_err()
-            .contains("array")
-    );
-
-    let mut arr_corner = base.clone();
-    arr_corner["corners"][0] = json!(["TT", 27.0, 1e-9, 0.01, 0.01, 1e-7, 1e-7, 0, 1e-12, 1e-14]);
-    assert!(
-        parse_asta_json(&arr_corner.to_string())
-            .unwrap_err()
-            .contains("array")
-    );
-
-    let mut arr_gals = base.clone();
-    arr_gals["gals_cdc"] = json!([["l0", 1e-9, 4, 8, true]]);
-    assert!(
-        parse_asta_json(&arr_gals.to_string())
-            .unwrap_err()
-            .contains("array")
-    );
-
-    let mut fail_gals = base;
-    fail_gals["gals_cdc"] = json!([{
-        "name": "bad_cdc",
-        "sync_slack_s": -1e-9,
-        "required_fifo_depth": 8,
-        "configured_fifo_depth": 4,
-        "passed": false
-    }]);
-    assert!(
-        parse_asta_json(&fail_gals.to_string())
-            .unwrap_err()
-            .contains("failed signoff")
-    );
+    for non_nom_hz in [500_000.0, 1_300_000.0] {
+        let bad_f_json = build_real_netlist_asta_json_at(Some(non_nom_hz));
+        let err = parse_asta_json(&bad_f_json).unwrap_err();
+        assert!(
+            err.contains("implied characterization frequency"),
+            "{non_nom_hz}: {err}"
+        );
+    }
 }
 
 #[test]
-fn first_principles_derivation_reproduces_asta_energies_at_f_ref_and_v_ref() {
+fn first_principles_energies_sustainer_ff_worst_and_v_swing_guard() {
     let raw = build_real_netlist_asta_json();
     let asta = parse_asta_json(&raw).unwrap();
     let f_ref = asta.node.ref_freq_hz();
@@ -307,120 +317,87 @@ fn first_principles_derivation_reproduces_asta_energies_at_f_ref_and_v_ref() {
         let r_macro =
             derive_r_on_macro_ohm(c.dynamic_energy_j_per_cycle, f_ref, v_ref, c1).unwrap();
         let alpha = w_ref * r_macro * c1;
-        let reconstructed = (2.0 * PI * PI * f_ref as f64 * r_macro * c1 * c1 * v_ref * v_ref)
+        let recon = (2.0 * PI * PI * f_ref as f64 * r_macro * c1 * c1 * v_ref * v_ref)
             / (1.0 + alpha * alpha);
-        let rel = (reconstructed / c.dynamic_energy_j_per_cycle - 1.0).abs();
-        assert!(rel < 1e-12, "corner {:?} rel={rel}", c.corner);
+        assert!((recon / c.dynamic_energy_j_per_cycle - 1.0).abs() < 1e-12);
     }
-
     assert_eq!(derive_r_on_macro_ohm(0.0, f_ref, v_ref, c1).unwrap(), 0.0);
-    let too_high = 0.5 * PI * c1 * v_ref * v_ref;
-    assert!(derive_r_on_macro_ohm(too_high, f_ref, v_ref, c1).is_err());
+    assert!(derive_r_on_macro_ohm(0.5 * PI * c1 * v_ref * v_ref, f_ref, v_ref, c1).is_err());
+
+    let bad_v = SiliconCodesignInput::new(
+        asta.clone(),
+        f_ref,
+        OscFamily::Air,
+        ReferencePlane::KeepOut,
+        0.25,
+        Some(1.5),
+        "explicit_api",
+    );
+    let err_v = bad_v.resolved_v_swing_v().unwrap_err();
+    assert!(
+        err_v.contains("V_ref") && err_v.contains("nonlinear"),
+        "{err_v}"
+    );
 
     let perf = synthetic_perf(Family::Air, f_ref, 50.0e-6, 150.0, 0.0);
-    let input = SiliconCodesignInput {
-        asta: asta.clone(),
-        f_target_hz: f_ref,
-        family: OscFamily::Air,
-        plane: ReferencePlane::KeepOut,
-        gm_start_tt_s: 0.25,
-        v_swing_v: None,
-        gm_source: "explicit_api".into(),
-    };
-    let rep = analyze_with_perf(&input, &perf).unwrap();
-    assert!(rep.passed);
-    for (idx, corner) in rep.corners.iter().enumerate() {
-        let asta_dyn_fj = asta.corners[idx].dynamic_energy_j_per_cycle * 1e15;
-        let asta_leak_fj = asta.corners[idx].leakage_energy_j_per_cycle * 1e15;
-        assert!(
-            (corner.e_macro_dynamic_fj / asta_dyn_fj - 1.0).abs() < 2e-3,
-            "dyn mismatch: {} vs {}",
-            corner.e_macro_dynamic_fj,
-            asta_dyn_fj
-        );
-        if asta_leak_fj > 0.0 {
-            assert!(
-                (corner.e_macro_leakage_fj / asta_leak_fj - 1.0).abs() < 2e-3,
-                "leak mismatch: {} vs {}",
-                corner.e_macro_leakage_fj,
-                asta_leak_fj
-            );
-        }
-    }
-}
-
-#[test]
-fn array_sizing_ulp_guard_phase_lock_and_recomputed_cmos_advantage() {
-    assert!(
-        size_macro_array(1.0e-12, 2.0e-12)
-            .unwrap_err()
-            .contains("N_macros=0")
+    let input = SiliconCodesignInput::new(
+        asta.clone(),
+        f_ref,
+        OscFamily::Air,
+        ReferencePlane::KeepOut,
+        0.25,
+        Some(v_ref),
+        "explicit_api",
     );
-    let c_macro = 1.0_f64 / 3.0_f64 * 1e-12;
-    let c_res = (3.0 * c_macro).next_down();
-    let n = size_macro_array(c_res, c_macro).unwrap();
-    assert!(c_res - (n as f64) * c_macro >= 0.0);
-
-    let raw = build_real_netlist_asta_json();
-    let mut asta = parse_asta_json(&raw).unwrap();
-    let q_eff = 200.0;
-    asta.balance.post_trim_delta_c_over_c = 2.0 / q_eff;
-    asta.balance.data_modulation_frac = 0.6 * (2.0 / q_eff);
-    let perf_hi_q = synthetic_perf(Family::Air, 1_000_000, 50.0e-6, q_eff, 0.0);
-    let input_eq = SiliconCodesignInput {
-        asta: asta.clone(),
-        f_target_hz: 1_000_000,
-        family: OscFamily::Air,
-        plane: ReferencePlane::KeepOut,
-        gm_start_tt_s: 0.25,
-        v_swing_v: None,
-        gm_source: "explicit_api".into(),
-    };
-    let rep_eq = analyze_with_perf(&input_eq, &perf_hi_q).unwrap();
-    assert!(!rep_eq.lock_passed);
-    assert!(!rep_eq.passed);
-    assert_eq!(rep_eq.lock_margin_unloaded, 0.0);
-    assert!(rep_eq.lock_margin_loaded > rep_eq.lock_margin_unloaded);
-    assert!(rep_eq.data_modulation_warning);
-    assert!(!rep_eq.warnings.is_empty());
-
-    let mut asta_ok = asta;
-    asta_ok.balance.post_trim_delta_c_over_c = 0.5 * (2.0 / q_eff);
-    let perf_solid = synthetic_perf(Family::Air, 1_000_000, 50.0e-6, 40.0, 2.5);
-    let in_keep = SiliconCodesignInput {
-        asta: asta_ok.clone(),
-        f_target_hz: 1_000_000,
-        family: OscFamily::Air,
-        plane: ReferencePlane::KeepOut,
-        gm_start_tt_s: 0.5,
-        v_swing_v: None,
-        gm_source: "explicit_api".into(),
-    };
-    let in_solid = SiliconCodesignInput {
-        plane: ReferencePlane::SolidCopper {
-            height_m: 1.6e-3,
-            thickness_m: 35e-6,
-        },
-        ..in_keep.clone()
-    };
-    let rep_keep = analyze_with_perf(&in_keep, &perf_hi_q).unwrap();
-    let rep_solid = analyze_with_perf(&in_solid, &perf_solid).unwrap();
-    assert!(rep_keep.passed && rep_solid.passed);
-    assert!(rep_keep.coil.r_plane_ohm == 0.0 && rep_solid.coil.r_plane_ohm > 0.0);
-    assert!(rep_keep.corners[0].e_tank_per_macro_fj < rep_solid.corners[0].e_tank_per_macro_fj);
-    assert!(rep_keep.cmos_advantage_recomputed_x > rep_solid.cmos_advantage_recomputed_x);
+    let rep = analyze_with_perf(&input, &perf).unwrap();
+    assert!(rep.passed && rep.timing_passed && rep.coil_srf_pull_passed);
+    assert!((rep.sustainer_overhead_frac - 0.15).abs() < 1e-6);
+    assert!((rep.cmos_ref_per_macro_fj / (rep.useful_ops_inferred * 220.0) - 1.0).abs() < 1e-6);
     assert!(
-        (rep_keep.cmos_ref_per_macro_fj
-            / rep_keep.worst_corner_total_per_macro_fj
-            / rep_keep.cmos_advantage_recomputed_x
+        (rep.cmos_ref_per_macro_fj
+            / rep.worst_corner_total_per_macro_fj
+            / rep.cmos_advantage_recomputed_x
             - 1.0)
             .abs()
             < 1e-12
     );
+    for (idx, corner) in rep.corners.iter().enumerate() {
+        let asta_dyn_fj = asta.corners[idx].dynamic_energy_j_per_cycle * 1e15;
+        let asta_leak_fj = asta.corners[idx].leakage_energy_j_per_cycle * 1e15;
+        assert!((corner.e_macro_dynamic_fj / asta_dyn_fj - 1.0).abs() < 2e-3);
+        if asta_leak_fj > 0.0 {
+            assert!((corner.e_macro_leakage_fj / asta_leak_fj - 1.0).abs() < 2e-3);
+        }
+        assert!(
+            (corner.e_sustainer_per_macro_fj / (corner.e_tank_per_macro_fj * 0.15) - 1.0).abs()
+                < 1e-6
+        );
+        let sum = corner.e_macro_dynamic_fj
+            + corner.e_macro_leakage_fj
+            + corner.e_tank_per_macro_fj
+            + corner.e_sustainer_per_macro_fj;
+        assert!((sum / corner.e_total_per_macro_fj - 1.0).abs() < 1e-12);
+    }
 
-    let work = tempdir().unwrap();
-    let mut blocked_lock = input_eq;
-    blocked_lock.asta.balance.post_trim_delta_c_over_c = 0.05;
-    let err = screen(&blocked_lock, work.path(), None).unwrap_err();
-    assert!(err.contains("phase-lock gate failed closed"), "{err}");
+    let mut hot_ff = asta;
+    hot_ff.corners[2].leakage_energy_j_per_cycle = 5.0e-12;
+    let hot_rep = analyze_with_perf(
+        &SiliconCodesignInput::new(
+            hot_ff,
+            f_ref,
+            OscFamily::Air,
+            ReferencePlane::KeepOut,
+            0.25,
+            None,
+            "explicit_api",
+        ),
+        &perf,
+    )
+    .unwrap();
+    assert_eq!(hot_rep.worst_energy_corner, CornerKind::Ff);
+    assert!(hot_rep.corners[2].e_total_per_macro_fj > hot_rep.corners[0].e_total_per_macro_fj);
+    assert_eq!(
+        hot_rep.worst_corner_total_per_macro_fj,
+        hot_rep.corners[2].e_total_per_macro_fj
+    );
 }

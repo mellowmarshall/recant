@@ -60,12 +60,17 @@ pub(crate) fn blocked(
     Ok(false)
 }
 
-fn missing_lab_notice(root: &Path) -> Result<&'static str> {
-    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+pub(crate) fn verify_clean_cold_dir(root: &Path) -> Result<()> {
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl", "lab_edges.jsonl"] {
         let mirror = root.join(name);
         match mirror.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Ok(meta) if meta.is_file() && meta.len() == 0 && File::open(&mirror).is_ok() => {
+            Ok(meta)
+                if meta.is_file()
+                    && meta.len() == 0
+                    && std::fs::metadata(&mirror).is_ok_and(|m| m.is_file() && m.len() == 0)
+                    && File::open(&mirror).is_ok() =>
+            {
                 continue;
             }
             _ => {
@@ -75,6 +80,47 @@ fn missing_lab_notice(root: &Path) -> Result<&'static str> {
             }
         }
     }
+    for sidecar in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
+        match root.join(sidecar).symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => {
+                return Err(format!(
+                    "lab screening failed: lab.db missing with orphaned {sidecar}, run recant-lab rebuild"
+                ));
+            }
+        }
+    }
+    let cards = root.join("cards");
+    match cards.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(meta) if meta.is_dir() => {
+            let entries = std::fs::read_dir(&cards).map_err(|_| {
+                "lab screening failed: lab.db missing with unreadable cards/, run recant-lab rebuild"
+            })?;
+            for entry in entries {
+                let p = entry
+                    .map_err(|_| {
+                        "lab screening failed: lab.db missing with unreadable cards/, run recant-lab rebuild"
+                    })?
+                    .path();
+                if p.extension().is_some_and(|e| e == "json") {
+                    return Err(
+                        "lab screening failed: lab.db missing with populated cards/*.json, run recant-lab rebuild"
+                            .into(),
+                    );
+                }
+            }
+            Ok(())
+        }
+        _ => Err(
+            "lab screening failed: lab.db missing with invalid cards/, run recant-lab rebuild"
+                .into(),
+        ),
+    }
+}
+
+fn missing_lab_notice(root: &Path) -> Result<&'static str> {
+    verify_clean_cold_dir(root)?;
     Ok("No workspace lab.db found. Proceeding without lab retry screening.")
 }
 
@@ -127,7 +173,7 @@ fn only_absent_or_empty_mirrors_permit_skipping_screening() {
     .unwrap();
     let notice = "No workspace lab.db found. Proceeding without lab retry screening.";
     assert_eq!(missing_lab_notice(root).unwrap(), notice);
-    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl", "lab_edges.jsonl"] {
         let mirror = root.join(name);
         fs::write(&mirror, b"{}\n").unwrap();
         let error = screen(None, &run, false).unwrap_err();
@@ -139,6 +185,22 @@ fn only_absent_or_empty_mirrors_permit_skipping_screening() {
         fs::write(&mirror, "").unwrap();
         assert_eq!(missing_lab_notice(root).unwrap(), notice);
     }
+    for sidecar in ["lab.db-wal", "lab.db-shm", "lab.db-journal"] {
+        let path = root.join(sidecar);
+        fs::write(&path, b"").unwrap();
+        let error = screen(None, &run, false).unwrap_err();
+        assert!(error.contains(sidecar) && error.contains("recant-lab rebuild"));
+        fs::remove_file(&path).unwrap();
+    }
+    let cards = root.join("cards");
+    fs::create_dir(&cards).unwrap();
+    assert_eq!(missing_lab_notice(root).unwrap(), notice);
+    let card = cards.join("D-1.json");
+    fs::write(&card, b"{}\n").unwrap();
+    let error = screen(None, &run, false).unwrap_err();
+    assert!(error.contains("cards/*.json") && error.contains("recant-lab rebuild"));
+    fs::remove_file(&card).unwrap();
+    fs::remove_dir(&cards).unwrap();
 }
 
 #[cfg(unix)]

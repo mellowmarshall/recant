@@ -14,7 +14,12 @@ fn cli(root: &Path) -> Command {
     cmd
 }
 
-fn run_spec(root: &Path, args: &[&str], body: &Value, expect_ok: bool) -> (Option<Value>, String) {
+fn run_raw_spec(
+    root: &Path,
+    args: &[&str],
+    body: &str,
+    expect_ok: bool,
+) -> (Option<Value>, String) {
     let mut cmd = cli(root);
     cmd.args(args)
         .stdin(Stdio::piped())
@@ -25,7 +30,7 @@ fn run_spec(root: &Path, args: &[&str], body: &Value, expect_ok: bool) -> (Optio
         .stdin
         .take()
         .unwrap()
-        .write_all(body.to_string().as_bytes())
+        .write_all(body.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -37,6 +42,10 @@ fn run_spec(root: &Path, args: &[&str], body: &Value, expect_ok: bool) -> (Optio
         assert!(out.stdout.is_empty());
         (None, stderr)
     }
+}
+
+fn run_spec(root: &Path, args: &[&str], body: &Value, expect_ok: bool) -> (Option<Value>, String) {
+    run_raw_spec(root, args, &body.to_string(), expect_ok)
 }
 
 fn valid_spec(f_hz: u64, gm_start_s: f64) -> Value {
@@ -297,6 +306,150 @@ fn osc_screen_cli_exact_unit_conversion_hits_dead_rule_boundaries() {
         false,
     );
     assert!(err_lc.contains("blocked"), "{err_lc}");
+
+    for op in ["eq", "lte"] {
+        let lab_exact_gm = tempdir().unwrap();
+        recant_lab::log_card(
+            lab_exact_gm.path(),
+            json!({
+                "card_id": format!("OSC-GM-DYADIC-{op}"),
+                "domain": "simulation",
+                "kind": "DEAD",
+                "title": "Exact dyadic mS boundary",
+                "summary": "Preserve full supplied CLI decimal digits",
+                "reopen_condition": "Increase gm above boundary",
+                "measured": {"match_rules": [{"all": [
+                    {"field": "mode", "eq": "osc_screen"},
+                    {"field": "corner", "eq": "TT"},
+                    {"field": "gm_start_s", op: "0.045001447200775146484375".parse::<f64>().unwrap()}
+                ]}]}
+            }),
+            None,
+        )
+        .unwrap();
+        let out = cli(root)
+            .args([
+                "--freq-mhz",
+                "10",
+                "--family",
+                "package",
+                "--plane",
+                "keepout",
+                "--node",
+                "gf180",
+                "--gm-start-ms",
+                "45.001447200775146484375",
+                "--lab-root",
+                lab_exact_gm.path().to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "gm {op}");
+        assert!(
+            String::from_utf8(out.stderr).unwrap().contains("blocked"),
+            "gm {op}"
+        );
+
+        let lab_exact_l = tempdir().unwrap();
+        recant_lab::log_card(
+            lab_exact_l.path(),
+            json!({
+                "card_id": format!("OSC-L-DYADIC-{op}"),
+                "domain": "simulation",
+                "kind": "DEAD",
+                "title": "Exact dyadic H->nH boundary",
+                "summary": "Preserve full supplied JSON decimal digits for l_eff_h",
+                "reopen_condition": "Increase inductance above boundary",
+                "measured": {"match_rules": [{"all": [
+                    {"field": "mode", "eq": "osc_screen"},
+                    {"field": "corner", "eq": "TT"},
+                    {"field": "l_eff_nh", op: 59.604644775390625_f64}
+                ]}]}
+            }),
+            None,
+        )
+        .unwrap();
+        let raw_l_spec = r#"{
+            "node": "gf180",
+            "family": "Package",
+            "plane": "keepout",
+            "tank": {
+                "\u006c_eff_h": 5.9604644775390625e-8,
+                "c_total_f": 1.0e-9,
+                "q_eff": 40.0,
+                "f_target_hz": 20000000,
+                "phases": 4,
+                "n_cores": 1000
+            },
+            "corners": [
+                {"corner": "TT", "temp_c": 27, "r_on_eff_ohm": 0.25, "c_core_f": 2.5e-10, "v_swing_v": 1.9, "gm_start_s": 0.25, "i_leak_a": 8.7e-6},
+                {"corner": "SS", "temp_c": -40, "r_on_eff_ohm": 0.34, "c_core_f": 2.4e-10, "v_swing_v": 1.9, "gm_start_s": 0.195, "i_leak_a": 4.1e-6},
+                {"corner": "FF", "temp_c": 125, "r_on_eff_ohm": 0.19, "c_core_f": 2.6e-10, "v_swing_v": 1.9, "gm_start_s": 0.295, "i_leak_a": 9.21e-5}
+            ]
+        }"#;
+        let (_, err_l) = run_raw_spec(
+            root,
+            &[
+                "--spec",
+                "-",
+                "--lab-root",
+                lab_exact_l.path().to_str().unwrap(),
+            ],
+            raw_l_spec,
+            false,
+        );
+        assert!(err_l.contains("blocked"), "l {op}: {err_l}");
+
+        let lab_exact_c = tempdir().unwrap();
+        recant_lab::log_card(
+            lab_exact_c.path(),
+            json!({
+                "card_id": format!("OSC-C-DYADIC-{op}"),
+                "domain": "simulation",
+                "kind": "DEAD",
+                "title": "Exact dyadic F->pF boundary",
+                "summary": "Preserve full supplied JSON decimal digits for c_total_f",
+                "reopen_condition": "Increase capacitance above boundary",
+                "measured": {"match_rules": [{"all": [
+                    {"field": "mode", "eq": "osc_screen"},
+                    {"field": "corner", "eq": "TT"},
+                    {"field": "c_total_pf", op: "989.5302355289459228515625".parse::<f64>().unwrap()}
+                ]}]}
+            }),
+            None,
+        )
+        .unwrap();
+        let raw_c_spec = r#"{
+            "node": "gf180",
+            "family": "Package",
+            "plane": "keepout",
+            "tank": {
+                "l_eff_h": 6.1e-8,
+                "c_total_f": 9.895302355289459228515625e-10,
+                "q_eff": 40.0,
+                "f_target_hz": 20000000,
+                "phases": 4,
+                "n_cores": 1000
+            },
+            "corners": [
+                {"corner": "TT", "temp_c": 27, "r_on_eff_ohm": 0.25, "c_core_f": 2.5e-10, "v_swing_v": 1.9, "gm_start_s": 0.25, "i_leak_a": 8.7e-6},
+                {"corner": "SS", "temp_c": -40, "r_on_eff_ohm": 0.34, "c_core_f": 2.4e-10, "v_swing_v": 1.9, "gm_start_s": 0.195, "i_leak_a": 4.1e-6},
+                {"corner": "FF", "temp_c": 125, "r_on_eff_ohm": 0.19, "c_core_f": 2.6e-10, "v_swing_v": 1.9, "gm_start_s": 0.295, "i_leak_a": 9.21e-5}
+            ]
+        }"#;
+        let (_, err_c) = run_raw_spec(
+            root,
+            &[
+                "--spec",
+                "-",
+                "--lab-root",
+                lab_exact_c.path().to_str().unwrap(),
+            ],
+            raw_c_spec,
+            false,
+        );
+        assert!(err_c.contains("blocked"), "c {op}: {err_c}");
+    }
 }
 
 #[test]

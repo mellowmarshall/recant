@@ -203,6 +203,24 @@ pub struct OscScreenSpec {
     pub tank: TankInput,
     #[doc = "Corner load definitions covering TT, SS and FF."]
     pub corners: [CornerLoad; 3],
+    pub(crate) exact_l_nh: Option<(u64, f64)>,
+    pub(crate) exact_c_pf: Option<(u64, f64)>,
+}
+
+impl OscScreenSpec {
+    fn l_eff_nh(&self) -> f64 {
+        match self.exact_l_nh {
+            Some((bits, scaled)) if bits == self.tank.l_eff_h.to_bits() => scaled,
+            _ => self.tank.l_eff_h * 1e9,
+        }
+    }
+
+    fn c_total_pf(&self) -> f64 {
+        match self.exact_c_pf {
+            Some((bits, scaled)) if bits == self.tank.c_total_f.to_bits() => scaled,
+            _ => self.tank.c_total_f * 1e12,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -396,8 +414,8 @@ fn screen_params(spec: &OscScreenSpec, load: &CornerLoad) -> Value {
         "temp_c": load.temp_c,
         "gm_start_s": load.gm_start_s,
         "q_eff": spec.tank.q_eff,
-        "l_eff_nh": spec::scale_pow10(spec.tank.l_eff_h, 9),
-        "c_total_pf": spec::scale_pow10(spec.tank.c_total_f, 12),
+        "l_eff_nh": spec.l_eff_nh(),
+        "c_total_pf": spec.c_total_pf(),
         "r_on_ohm": load.r_on_eff_ohm,
         "v_swing_v": load.v_swing_v,
         "phases": spec.tank.phases,

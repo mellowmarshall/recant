@@ -56,6 +56,8 @@ fn sample_spec(q_eff: f64, gm_start_s: f64) -> OscScreenSpec {
                 i_leak_a: 92.1e-9 * n_f,
             },
         ],
+        exact_l_nh: None,
+        exact_c_pf: None,
     }
 }
 
@@ -403,9 +405,21 @@ fn lab_retry_screening_checks_electrical_identity_exact_hz_and_mirrors() {
     let err = screen(&no_plane, root, Some(lab.path())).unwrap_err();
     assert!(err.contains("explicit coil family"), "{err}");
 
-    assert_eq!(spec::scale_pow10(51.0, -3), 0.051);
-    assert_eq!(spec::scale_pow10(61e-9, 9), 61.0);
-    assert_eq!(spec::scale_pow10(1e-9, 12), 1000.0);
+    assert_eq!(spec::parse_scaled_decimal("51", -3).unwrap(), 0.051);
+    assert_eq!(
+        spec::parse_scaled_decimal("45.001447200775146484375", -3).unwrap(),
+        "0.045001447200775146484375".parse::<f64>().unwrap()
+    );
+    assert_eq!(spec::parse_scaled_decimal("61e-9", 9).unwrap(), 61.0);
+    assert_eq!(
+        spec::parse_scaled_decimal("5.9604644775390625e-8", 9).unwrap(),
+        59.604644775390625
+    );
+    assert_eq!(spec::parse_scaled_decimal("1e-9", 12).unwrap(), 1000.0);
+    assert_eq!(
+        spec::parse_scaled_decimal("9.895302355289459228515625e-10", 12).unwrap(),
+        "989.5302355289459228515625".parse::<f64>().unwrap()
+    );
 }
 
 #[test]

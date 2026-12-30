@@ -290,6 +290,8 @@ pub fn calibrated_spec_from_perf(
         load_provenance: preset.provenance.to_owned(),
         tank,
         corners,
+        exact_l_nh: None,
+        exact_c_pf: None,
     })
 }
 

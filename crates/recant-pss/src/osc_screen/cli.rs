@@ -1,4 +1,4 @@
-use super::spec::scale_pow10;
+use super::spec::parse_scaled_decimal;
 use super::{
     CornerResult, FREQ_PULL_MODEL, OscFamily, OscNode, OscPlane, OscScreenReport, OscScreenSpec,
     calibrated_spec, parse_mhz_to_exact_hz, parse_spec_json, screen,
@@ -169,8 +169,15 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     } else {
         let gm_raw = gm_start_ms_raw
             .ok_or("missing required --gm-start-ms <mS> for calibrated osc-screen mode")?;
-        let gm_ms: f64 = gm_raw.parse().map_err(|_| "invalid --gm-start-ms value")?;
+        let gm_ms: f64 = gm_raw
+            .trim()
+            .parse()
+            .map_err(|_| "invalid --gm-start-ms value")?;
         if !gm_ms.is_finite() || gm_ms <= 0.0 {
+            return Err("--gm-start-ms must be positive finite".into());
+        }
+        let gm_start_s = parse_scaled_decimal(&gm_raw, -3)?;
+        if !gm_start_s.is_finite() || gm_start_s <= 0.0 {
             return Err("--gm-start-ms must be positive finite".into());
         }
         let f_hz = match freq_mhz_raw.as_deref() {
@@ -191,24 +198,46 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
                 } else {
                     1600.0
                 };
-                let h_um = match height_um_raw {
-                    Some(raw) => raw
-                        .parse::<f64>()
-                        .map_err(|_| "invalid --height-um value")?,
-                    None => default_h,
+                let height_m = match height_um_raw {
+                    Some(raw) => {
+                        let h_um: f64 = raw
+                            .trim()
+                            .parse()
+                            .map_err(|_| "invalid --height-um value")?;
+                        if !h_um.is_finite() || h_um <= 0.0 {
+                            return Err(
+                                "--height-um and --thickness-um must be positive finite".into()
+                            );
+                        }
+                        parse_scaled_decimal(&raw, -6)?
+                    }
+                    None => default_h / 1_000_000.0,
                 };
-                let t_um = match thickness_um_raw {
-                    Some(raw) => raw
-                        .parse::<f64>()
-                        .map_err(|_| "invalid --thickness-um value")?,
-                    None => 35.0,
+                let thickness_m = match thickness_um_raw {
+                    Some(raw) => {
+                        let t_um: f64 = raw
+                            .trim()
+                            .parse()
+                            .map_err(|_| "invalid --thickness-um value")?;
+                        if !t_um.is_finite() || t_um <= 0.0 {
+                            return Err(
+                                "--height-um and --thickness-um must be positive finite".into()
+                            );
+                        }
+                        parse_scaled_decimal(&raw, -6)?
+                    }
+                    None => 35.0 / 1_000_000.0,
                 };
-                if !h_um.is_finite() || h_um <= 0.0 || !t_um.is_finite() || t_um <= 0.0 {
+                if !height_m.is_finite()
+                    || height_m <= 0.0
+                    || !thickness_m.is_finite()
+                    || thickness_m <= 0.0
+                {
                     return Err("--height-um and --thickness-um must be positive finite".into());
                 }
                 ReferencePlane::SolidCopper {
-                    height_m: scale_pow10(h_um, -6),
-                    thickness_m: scale_pow10(t_um, -6),
+                    height_m,
+                    thickness_m,
                 }
             }
         };
@@ -216,7 +245,7 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
             Some(raw) => OscNode::parse(raw)?,
             None => OscNode::Gf180,
         };
-        let mut built = calibrated_spec(node, f_hz, fam, plane, scale_pow10(gm_ms, -3))?;
+        let mut built = calibrated_spec(node, f_hz, fam, plane, gm_start_s)?;
         built.gm_source = "explicit_cli_gm_start_ms".into();
         built
     };

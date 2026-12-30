@@ -4,21 +4,176 @@ use recant_em3d::Family;
 use serde::Deserialize;
 use serde_json::Value;
 
-pub(crate) fn scale_pow10(val: f64, exp10: i32) -> f64 {
-    if !val.is_finite() || val == 0.0 || exp10 == 0 {
-        return val;
+pub(crate) fn parse_scaled_decimal(raw: &str, exp10: i32) -> Result<f64> {
+    let s = raw.trim();
+    let val = s
+        .parse::<f64>()
+        .map_err(|_| format!("invalid decimal {raw:?}"))?;
+    if !val.is_finite() || exp10 == 0 {
+        return Ok(val);
     }
-    let formatted = format!("{val:e}");
-    let Some((mantissa, exp_str)) = formatted.split_once('e') else {
-        return val * 10_f64.powi(exp10);
+    let (mantissa, exp) = match s.find(['e', 'E']) {
+        Some(idx) => {
+            let exp = s[idx + 1..]
+                .parse::<i64>()
+                .map_err(|_| format!("invalid exponent in {raw:?}"))?;
+            (&s[..idx], exp)
+        }
+        None => (s, 0_i64),
     };
-    let Ok(exp) = exp_str.parse::<i32>() else {
-        return val * 10_f64.powi(exp10);
-    };
-    let shifted = exp.saturating_add(exp10);
+    let shifted = exp.saturating_add(i64::from(exp10));
     format!("{mantissa}e{shifted}")
         .parse::<f64>()
-        .unwrap_or_else(|_| val * 10_f64.powi(exp10))
+        .map_err(|_| format!("invalid scaled decimal {raw:?}"))
+}
+
+fn skip_ws(b: &[u8], i: &mut usize) {
+    while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n') {
+        *i += 1;
+    }
+}
+
+fn scan_json_string<'a>(s: &'a str, i: &mut usize) -> Option<&'a str> {
+    let b = s.as_bytes();
+    if *i >= b.len() || b[*i] != b'"' {
+        return None;
+    }
+    let start = *i;
+    *i += 1;
+    while *i < b.len() {
+        match b[*i] {
+            b'\\' => {
+                if *i + 1 >= b.len() {
+                    return None;
+                }
+                *i += 2;
+            }
+            b'"' => {
+                *i += 1;
+                return Some(&s[start..*i]);
+            }
+            _ => *i += 1,
+        }
+    }
+    None
+}
+
+fn skip_json_value(s: &str, i: &mut usize) {
+    let b = s.as_bytes();
+    skip_ws(b, i);
+    if *i >= b.len() {
+        return;
+    }
+    match b[*i] {
+        b'"' => {
+            let _ = scan_json_string(s, i);
+        }
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            while *i < b.len() {
+                match b[*i] {
+                    b'"' => {
+                        if scan_json_string(s, i).is_none() {
+                            return;
+                        }
+                    }
+                    b'{' | b'[' => {
+                        depth += 1;
+                        *i += 1;
+                    }
+                    b'}' | b']' => {
+                        depth = depth.saturating_sub(1);
+                        *i += 1;
+                        if depth == 0 {
+                            return;
+                        }
+                    }
+                    _ => *i += 1,
+                }
+            }
+        }
+        _ => {
+            while *i < b.len()
+                && !matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']')
+            {
+                *i += 1;
+            }
+        }
+    }
+}
+
+fn scan_json_number_token<'a>(s: &'a str, i: &mut usize) -> Option<&'a str> {
+    let b = s.as_bytes();
+    skip_ws(b, i);
+    let start = *i;
+    while *i < b.len() && !matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']') {
+        *i += 1;
+    }
+    (*i > start).then_some(&s[start..*i])
+}
+
+fn extract_tank_tokens(raw: &str) -> (Option<&str>, Option<&str>) {
+    let b = raw.as_bytes();
+    let mut i = 0;
+    skip_ws(b, &mut i);
+    if i >= b.len() || b[i] != b'{' {
+        return (None, None);
+    }
+    i += 1;
+    loop {
+        skip_ws(b, &mut i);
+        if i >= b.len() || b[i] == b'}' {
+            return (None, None);
+        }
+        let Some(key_raw) = scan_json_string(raw, &mut i) else {
+            return (None, None);
+        };
+        let Ok(key) = serde_json::from_str::<String>(key_raw) else {
+            return (None, None);
+        };
+        skip_ws(b, &mut i);
+        if i >= b.len() || b[i] != b':' {
+            return (None, None);
+        }
+        i += 1;
+        skip_ws(b, &mut i);
+        if key == "tank" && i < b.len() && b[i] == b'{' {
+            i += 1;
+            let (mut l_tok, mut c_tok) = (None, None);
+            loop {
+                skip_ws(b, &mut i);
+                if i >= b.len() || b[i] == b'}' {
+                    return (l_tok, c_tok);
+                }
+                let Some(tk_raw) = scan_json_string(raw, &mut i) else {
+                    return (l_tok, c_tok);
+                };
+                let Ok(tk) = serde_json::from_str::<String>(tk_raw) else {
+                    return (l_tok, c_tok);
+                };
+                skip_ws(b, &mut i);
+                if i >= b.len() || b[i] != b':' {
+                    return (l_tok, c_tok);
+                }
+                i += 1;
+                match tk.as_str() {
+                    "l_eff_h" => l_tok = scan_json_number_token(raw, &mut i),
+                    "c_total_f" => c_tok = scan_json_number_token(raw, &mut i),
+                    _ => skip_json_value(raw, &mut i),
+                }
+                skip_ws(b, &mut i);
+                if i < b.len() && b[i] == b',' {
+                    i += 1;
+                }
+            }
+        } else {
+            skip_json_value(raw, &mut i);
+        }
+        skip_ws(b, &mut i);
+        if i < b.len() && b[i] == b',' {
+            i += 1;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -287,6 +442,15 @@ pub fn parse_spec_json(raw: &str) -> Result<OscScreenSpec> {
     let corners: [CornerLoad; 3] = corners
         .try_into()
         .map_err(|_| "expected exactly 3 corners")?;
+    let (l_tok, c_tok) = extract_tank_tokens(raw);
+    let exact_l_nh = l_tok
+        .and_then(|t| parse_scaled_decimal(t, 9).ok())
+        .filter(|v| v.is_finite())
+        .map(|v| (tank.l_eff_h.to_bits(), v));
+    let exact_c_pf = c_tok
+        .and_then(|t| parse_scaled_decimal(t, 12).ok())
+        .filter(|v| v.is_finite())
+        .map(|v| (tank.c_total_f.to_bits(), v));
     Ok(OscScreenSpec {
         node,
         family,
@@ -295,5 +459,7 @@ pub fn parse_spec_json(raw: &str) -> Result<OscScreenSpec> {
         load_provenance: "[U] EXPLICIT_SPEC".into(),
         tank,
         corners,
+        exact_l_nh,
+        exact_c_pf,
     })
 }

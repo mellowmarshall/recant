@@ -20,8 +20,8 @@ use recant_spice::asap7::tools_dir;
 use recant_spice::gf180_r4lal::Gf180Pdk;
 use recant_spice::ngspice;
 
-const USAGE: &str = "usage: recant-rc2gds FILE.{rc,onnx} --width BITS --out DIR [--zero VAR]... [--emit-rc FILE.rc] [--onnx-target auto|linear|revnet|transformer:BLOCK:PART] [--modular-wrap] [--no-csd] [--cells LIBRARY.json] [--char ENGINE1.json]...
-       recant-rc2gds FILE.onnx --width BITS --emit-rc FILE.rc [--onnx-target ...] [--modular-wrap] [--no-csd]
+const USAGE: &str = "usage: recant-rc2gds FILE.{rc,onnx} --width BITS --out DIR [--zero VAR]... [--emit-rc FILE.rc] [--onnx-target auto|linear|revnet|rev-attention|rev-transformer-block|transformer:BLOCK:PART] [--modular-wrap] [--no-csd] [--input-range LO:HI] [--cells LIBRARY.json] [--char ENGINE1.json]...
+       recant-rc2gds FILE.onnx --width BITS --emit-rc FILE.rc [--onnx-target ...] [--modular-wrap] [--no-csd] [--input-range LO:HI]
        recant-rc2gds --export-cells DIR
        recant-rc2gds --characterize DIR [--cells LIBRARY.json]";
 const WORKERS: usize = 4;
@@ -35,6 +35,7 @@ struct Args {
     onnx_target: Option<SiliconTarget>,
     modular_wrap: bool,
     no_csd: bool,
+    input_range: Option<(i32, i32)>,
     zero: Vec<String>,
     cells: Option<PathBuf>,
     chars: Vec<PathBuf>,
@@ -47,6 +48,8 @@ fn parse_onnx_target(raw: &str) -> Result<SiliconTarget, String> {
         "auto" => Ok(SiliconTarget::Auto),
         "linear" => Ok(SiliconTarget::Linear),
         "revnet" => Ok(SiliconTarget::RevNet),
+        "rev-attention" | "rev_attention" => Ok(SiliconTarget::RevAttention),
+        "rev-transformer-block" | "rev_transformer_block" => Ok(SiliconTarget::RevTransformerBlock),
         other => {
             let mut parts = other.split(':');
             if parts.next() == Some("transformer")
@@ -62,6 +65,21 @@ fn parse_onnx_target(raw: &str) -> Result<SiliconTarget, String> {
             Err(format!("bad --onnx-target {raw:?}\n{USAGE}"))
         }
     }
+}
+
+fn parse_input_range(raw: &str) -> Result<(i32, i32), String> {
+    let Some((lo_s, hi_s)) = raw.split_once(':') else {
+        return Err(format!(
+            "bad --input-range {raw:?}, expected LO:HI\n{USAGE}"
+        ));
+    };
+    let lo = lo_s
+        .parse::<i32>()
+        .map_err(|_| format!("bad --input-range low {lo_s:?}"))?;
+    let hi = hi_s
+        .parse::<i32>()
+        .map_err(|_| format!("bad --input-range high {hi_s:?}"))?;
+    Ok((lo, hi))
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -93,6 +111,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--out" => a.out = Some(v.into()),
             "--emit-rc" => a.emit_rc = Some(v.into()),
             "--onnx-target" => a.onnx_target = Some(parse_onnx_target(&v)?),
+            "--input-range" => a.input_range = Some(parse_input_range(&v)?),
             "--zero" => a.zero.push(v),
             "--cells" => a.cells = Some(v.into()),
             "--char" => a.chars.push(v.into()),
@@ -207,20 +226,21 @@ fn main() -> Result<(), String> {
     let zero: Vec<&str> = a.zero.iter().map(String::as_str).collect();
     if is_onnx(path) {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let opts = SiliconOptions {
-            width: a.width,
-            target: a.onnx_target.unwrap_or(SiliconTarget::Auto),
-            lowering: if a.no_csd {
+        let mut opts = SiliconOptions::new(a.width)
+            .with_target(a.onnx_target.unwrap_or(SiliconTarget::Auto))
+            .with_lowering(if a.no_csd {
                 SiliconLowering::GeneralMul
             } else {
                 SiliconLowering::Csd
-            },
-            overflow: if a.modular_wrap {
+            })
+            .with_overflow(if a.modular_wrap {
                 SiliconOverflow::ModularWrap
             } else {
                 SiliconOverflow::Exact
-            },
-        };
+            });
+        if let Some((lo, hi)) = a.input_range {
+            opts = opts.with_input_range(lo, hi);
+        }
         let Some(out) = &a.out else {
             let Some(rc_path) = &a.emit_rc else {
                 return Err(USAGE.into());
@@ -229,9 +249,9 @@ fn main() -> Result<(), String> {
             write_text(rc_path, &prog.source)?;
             let regime = prog.stats.classify_regime().as_str();
             println!(
-                "{name}: onnx->rc width={} arith={} regime={regime} taps={} (zero={} unit={} shift={} csd={}/{} mul={}) zero=[{}] -> {}",
+                "{name}: onnx->rc width={} arith={} regime={regime} taps={} (zero={} unit={} shift={} csd={}/{} mul={} dyn_mul={}) zero=[{}] -> {}",
                 prog.width,
-                prog.overflow.as_str(),
+                prog.arithmetic_label(),
                 prog.stats.total_taps,
                 prog.stats.zero_taps,
                 prog.stats.unit_taps,
@@ -239,6 +259,7 @@ fn main() -> Result<(), String> {
                 prog.stats.csd_taps,
                 prog.stats.csd_terms,
                 prog.stats.mul_taps,
+                prog.stats.dynamic_mul_ops,
                 prog.zero_vars.join(","),
                 rc_path.display()
             );
@@ -262,21 +283,27 @@ fn main() -> Result<(), String> {
         }
         let regime = prog.stats.classify_regime().as_str();
         println!(
-            "{} onnx(arith={} regime={regime} unit={} shift={} csd={}/{} mul={} zero_vars=[{}])",
+            "{} onnx(arith={} regime={regime} unit={} shift={} csd={}/{} mul={} dyn_mul={} zero_vars=[{}])",
             build.summary(),
-            prog.overflow.as_str(),
+            prog.arithmetic_label(),
             prog.stats.unit_taps,
             prog.stats.shift_taps,
             prog.stats.csd_taps,
             prog.stats.csd_terms,
             prog.stats.mul_taps,
+            prog.stats.dynamic_mul_ops,
             prog.zero_vars.join(",")
         );
         return build.verdict();
     }
-    if a.onnx_target.is_some() || a.emit_rc.is_some() || a.modular_wrap || a.no_csd {
+    if a.onnx_target.is_some()
+        || a.emit_rc.is_some()
+        || a.modular_wrap
+        || a.no_csd
+        || a.input_range.is_some()
+    {
         return Err(
-            "--onnx-target, --emit-rc, --modular-wrap, and --no-csd apply only to .onnx inputs"
+            "--onnx-target, --emit-rc, --modular-wrap, --no-csd, and --input-range apply only to .onnx inputs"
                 .into(),
         );
     }

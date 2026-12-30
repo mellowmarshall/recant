@@ -10,7 +10,7 @@ use crate::qparams::refuse;
 use crate::requant::{QMAX, QMIN};
 use crate::revnet::RevNet;
 use crate::silicon::SiliconOverflow;
-use crate::tensor::INT8;
+use crate::tensor::{BOOL, INT8};
 
 const UINT8: i32 = 2;
 
@@ -67,22 +67,46 @@ pub(crate) fn validate_silicon_model(model: &proto::Model) -> Result<(), ImportE
                 node.name
             )));
         }
-        if node.op == "Add" {
+        if matches!(node.op.as_str(), "Add" | "Mul" | "Div") {
             let t0 = in_type(0);
             let t1 = in_type(1);
             if (matches!(t0, Some(INT8 | UINT8)) || matches!(t1, Some(INT8 | UINT8)))
                 && default_opset < 14
             {
                 return Err(ImportError::Graph(format!(
-                    "INT8/UINT8 Add node '{}' requires ONNX opset >= 14, got opset {default_opset}",
-                    node.name
+                    "INT8/UINT8 {} node '{}' requires ONNX opset >= 14, got opset {default_opset}",
+                    node.op, node.name
                 )));
             }
             if let (Some(a), Some(b)) = (t0, t1)
                 && a != b
             {
                 return Err(ImportError::Graph(format!(
-                    "Add node '{}' has mismatched input element types {a} and {b}",
+                    "{} node '{}' has mismatched input element types {a} and {b}",
+                    node.op, node.name
+                )));
+            }
+        }
+        if node.op == "Relu" && matches!(in_type(0), Some(INT8 | UINT8)) && default_opset < 14 {
+            return Err(ImportError::Graph(format!(
+                "INT8/UINT8 Relu node '{}' requires ONNX opset >= 14, got opset {default_opset}",
+                node.name
+            )));
+        }
+        if node.op == "Where" {
+            if let Some(tc) = in_type(0)
+                && tc != BOOL
+            {
+                return Err(ImportError::Graph(format!(
+                    "Where node '{}' condition input must be BOOL ({BOOL}), got {tc}",
+                    node.name
+                )));
+            }
+            if let (Some(a), Some(b)) = (in_type(1), in_type(2))
+                && a != b
+            {
+                return Err(ImportError::Graph(format!(
+                    "Where node '{}' has mismatched branch element types {a} and {b}",
                     node.name
                 )));
             }
@@ -91,8 +115,11 @@ pub(crate) fn validate_silicon_model(model: &proto::Model) -> Result<(), ImportE
             "QuantizeLinear" => Some(in_type(2).unwrap_or(UINT8)),
             "DequantizeLinear" => in_type(1),
             "QLinearMatMul" => in_type(7),
+            "Where" => in_type(1).or_else(|| in_type(2)),
             "Split" | "Concat" | "Reshape" | "Transpose" | "Relu" | "Softmax"
-            | "RMSNormalization" | "Add" | "Div" | "MatMul" | "Gemm" => in_type(0),
+            | "RMSNormalization" | "Add" | "Mul" | "Div" | "Floor" | "MatMul" | "Gemm" => {
+                in_type(0)
+            }
             _ => None,
         };
         for out in &node.outputs {
@@ -233,13 +260,14 @@ pub(crate) fn check_revnet_overflow(
     net: &RevNet,
     branch_offsets: &[BranchOffsets],
     width: usize,
+    in_range: (i32, i32),
     overflow: SiliconOverflow,
 ) -> Result<(), ImportError> {
     if overflow == SiliconOverflow::ModularWrap {
         return Ok(());
     }
-    let mut s1_range = (QMIN, QMAX);
-    let mut s2_range = (QMIN, QMAX);
+    let mut s1_range = in_range;
+    let mut s2_range = in_range;
     let mut base_idx = 0usize;
     for (bi, (blk, (f_off, g_off))) in net.blocks.iter().zip(branch_offsets).enumerate() {
         let (df_lo, df_hi) =

@@ -1,0 +1,1352 @@
+use crate::onnx_builder::{
+    add_qdq_pair, add_qparams, attr_i, attr_ints, build_model_opset, node, tensor_bool, tensor_f32,
+    tensor_i8, tensor_i64, value_info,
+};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
+use recant_mir::charge_audit::{ChargeClassification, audit};
+use recant_mir::interp;
+use recant_mir::ir::{BinOp, Dir, Instr};
+use recant_onnx::silicon::{
+    self, SiliconKind, SiliconLowering, SiliconOptions, SiliconOverflow, SiliconProgram,
+    SiliconTarget, WeightRegime,
+};
+use recant_onnx::tensor::{FLOAT, INT8};
+
+#[derive(Clone, Copy)]
+enum MaskStyle {
+    None,
+    WhereBeforeRelu,
+    WhereAfterRelu,
+    WhereInverted,
+    MulBinaryFloat,
+}
+
+#[derive(Clone, Copy)]
+struct AttnFixture<'a> {
+    rank: usize,
+    seq_len: usize,
+    d: usize,
+    wq: &'a [i8],
+    wk: &'a [i8],
+    wv: &'a [i8],
+    wo: Option<&'a [i8]>,
+    mask: MaskStyle,
+    score_shift: u8,
+    score_floor: bool,
+    ctx_shift: u8,
+    out_shift: u8,
+    scale_x: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_qdq_matmul(
+    nodes: &mut Vec<crate::import::Raw>,
+    inits: &mut Vec<crate::import::Raw>,
+    tag: &str,
+    src_f: &str,
+    dst_q: &str,
+    k: usize,
+    n: usize,
+    w_col_major: &[i8],
+    s_in: f32,
+    s_out: f32,
+    zp_out: i8,
+    relu: bool,
+) {
+    let w_name = format!("{tag}_wq");
+    let wf_name = format!("{tag}_wf");
+    let mm_name = format!("{tag}_mm");
+    inits.push(tensor_i8(&w_name, &[k as i64, n as i64], w_col_major));
+    add_qdq_pair(
+        nodes,
+        inits,
+        &format!("{tag}_dqw"),
+        (&w_name, &wf_name),
+        (1.0, 0),
+        false,
+    );
+    nodes.push(node(
+        "MatMul",
+        &format!("{tag}_matmul"),
+        &[src_f, &wf_name],
+        &[&mm_name],
+        vec![],
+    ));
+    let q_in = if relu {
+        let r_name = format!("{tag}_relu");
+        nodes.push(node(
+            "Relu",
+            &format!("{tag}_relu_n"),
+            &[&mm_name],
+            &[&r_name],
+            vec![],
+        ));
+        r_name
+    } else {
+        mm_name
+    };
+    let _ = s_in;
+    add_qdq_pair(
+        nodes,
+        inits,
+        &format!("{tag}_qy"),
+        (&q_in, dst_q),
+        (s_out, zp_out),
+        true,
+    );
+}
+
+fn emit_attn_nodes(
+    nodes: &mut Vec<crate::import::Raw>,
+    inits: &mut Vec<crate::import::Raw>,
+    prefix: &str,
+    src_q: &str,
+    out_q: &str,
+    fx: &AttnFixture<'_>,
+) {
+    let s = fx.seq_len;
+    let d = fx.d;
+    let sx = fx.scale_x;
+    let xf = format!("{prefix}_xf");
+    add_qdq_pair(
+        nodes,
+        inits,
+        &format!("{prefix}_dqx"),
+        (src_q, &xf),
+        (sx, 0),
+        false,
+    );
+
+    let qq = format!("{prefix}_qq");
+    let kq = format!("{prefix}_kq");
+    let vq = format!("{prefix}_vq");
+    add_qdq_matmul(
+        nodes,
+        inits,
+        &format!("{prefix}_q"),
+        &xf,
+        &qq,
+        d,
+        d,
+        fx.wq,
+        sx,
+        sx,
+        0,
+        false,
+    );
+    add_qdq_matmul(
+        nodes,
+        inits,
+        &format!("{prefix}_k"),
+        &xf,
+        &kq,
+        d,
+        d,
+        fx.wk,
+        sx,
+        sx,
+        0,
+        false,
+    );
+    add_qdq_matmul(
+        nodes,
+        inits,
+        &format!("{prefix}_v"),
+        &xf,
+        &vq,
+        d,
+        d,
+        fx.wv,
+        sx,
+        sx,
+        0,
+        false,
+    );
+
+    let qf = format!("{prefix}_qf");
+    let kf = format!("{prefix}_kf");
+    let vf = format!("{prefix}_vf");
+    add_qdq_pair(
+        nodes,
+        inits,
+        &format!("{prefix}_dqq"),
+        (&qq, &qf),
+        (sx, 0),
+        false,
+    );
+    add_qdq_pair(
+        nodes,
+        inits,
+        &format!("{prefix}_dqk"),
+        (&kq, &kf),
+        (sx, 0),
+        false,
+    );
+    add_qdq_pair(
+        nodes,
+        inits,
+        &format!("{prefix}_dqv"),
+        (&vq, &vf),
+        (sx, 0),
+        false,
+    );
+
+    let kt = format!("{prefix}_kt");
+    let perm: &[i64] = if fx.rank == 3 { &[0, 2, 1] } else { &[1, 0] };
+    nodes.push(node(
+        "Transpose",
+        &format!("{prefix}_tr"),
+        &[&kf],
+        &[&kt],
+        vec![attr_ints("perm", perm)],
+    ));
+
+    let mut cur = format!("{prefix}_sc");
+    nodes.push(node(
+        "MatMul",
+        &format!("{prefix}_qk"),
+        &[&qf, &kt],
+        &[&cur],
+        vec![],
+    ));
+
+    let add_mask =
+        |nodes: &mut Vec<_>, inits: &mut Vec<_>, cur_in: &str, style: MaskStyle| -> String {
+            let masked = format!("{prefix}_masked");
+            match style {
+                MaskStyle::WhereBeforeRelu | MaskStyle::WhereAfterRelu => {
+                    let mut m = Vec::with_capacity(s * s);
+                    for i in 0..s {
+                        for j in 0..s {
+                            m.push(j <= i);
+                        }
+                    }
+                    let mn = format!("{prefix}_cmask");
+                    let zn = format!("{prefix}_czero");
+                    inits.push(tensor_bool(&mn, &[s as i64, s as i64], &m));
+                    inits.push(tensor_f32(&zn, &[], &[0.0]));
+                    nodes.push(node(
+                        "Where",
+                        &format!("{prefix}_where"),
+                        &[&mn, cur_in, &zn],
+                        &[&masked],
+                        vec![],
+                    ));
+                }
+                MaskStyle::WhereInverted => {
+                    let mut m = Vec::with_capacity(s * s);
+                    for i in 0..s {
+                        for j in 0..s {
+                            m.push(j > i);
+                        }
+                    }
+                    let mn = format!("{prefix}_cmask");
+                    let zn = format!("{prefix}_czero");
+                    inits.push(tensor_bool(&mn, &[s as i64, s as i64], &m));
+                    inits.push(tensor_f32(&zn, &[], &[0.0]));
+                    nodes.push(node(
+                        "Where",
+                        &format!("{prefix}_where"),
+                        &[&mn, &zn, cur_in],
+                        &[&masked],
+                        vec![],
+                    ));
+                }
+                MaskStyle::MulBinaryFloat => {
+                    let mut m = Vec::with_capacity(s * s);
+                    for i in 0..s {
+                        for j in 0..s {
+                            m.push(if j <= i { 1.0 } else { 0.0 });
+                        }
+                    }
+                    let mn = format!("{prefix}_fmask");
+                    inits.push(tensor_f32(&mn, &[s as i64, s as i64], &m));
+                    nodes.push(node(
+                        "Mul",
+                        &format!("{prefix}_mulm"),
+                        &[cur_in, &mn],
+                        &[&masked],
+                        vec![],
+                    ));
+                }
+                MaskStyle::None => return cur_in.to_string(),
+            }
+            masked
+        };
+
+    if matches!(
+        fx.mask,
+        MaskStyle::WhereBeforeRelu | MaskStyle::WhereInverted | MaskStyle::MulBinaryFloat
+    ) {
+        cur = add_mask(nodes, inits, &cur, fx.mask);
+    }
+    let rel = format!("{prefix}_rel");
+    nodes.push(node(
+        "Relu",
+        &format!("{prefix}_relu"),
+        &[&cur],
+        &[&rel],
+        vec![],
+    ));
+    cur = rel;
+    if matches!(fx.mask, MaskStyle::WhereAfterRelu) {
+        cur = add_mask(nodes, inits, &cur, fx.mask);
+    }
+
+    let raw_s = sx * sx;
+    let s_a = if fx.score_shift > 0 && fx.score_floor {
+        let div_c = raw_s * ((1u32 << fx.score_shift) as f32);
+        let dn = format!("{prefix}_sdiv_c");
+        let dout = format!("{prefix}_sdiv");
+        let fout = format!("{prefix}_sfloor");
+        inits.push(tensor_f32(&dn, &[], &[div_c]));
+        nodes.push(node(
+            "Div",
+            &format!("{prefix}_sdiv_n"),
+            &[&cur, &dn],
+            &[&dout],
+            vec![],
+        ));
+        nodes.push(node(
+            "Floor",
+            &format!("{prefix}_sfloor_n"),
+            &[&dout],
+            &[&fout],
+            vec![],
+        ));
+        let aq = format!("{prefix}_aq");
+        let af = format!("{prefix}_af");
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_qa"),
+            (&fout, &aq),
+            (1.0, 0),
+            true,
+        );
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_dqa"),
+            (&aq, &af),
+            (1.0, 0),
+            false,
+        );
+        cur = af;
+        1.0
+    } else if fx.score_shift > 0 {
+        let sa = raw_s * ((1u32 << fx.score_shift) as f32);
+        let aq = format!("{prefix}_aq");
+        let af = format!("{prefix}_af");
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_qa"),
+            (&cur, &aq),
+            (sa, 0),
+            true,
+        );
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_dqa"),
+            (&aq, &af),
+            (sa, 0),
+            false,
+        );
+        cur = af;
+        sa
+    } else {
+        raw_s
+    };
+
+    let ctx_raw = format!("{prefix}_ctx_raw");
+    nodes.push(node(
+        "MatMul",
+        &format!("{prefix}_av"),
+        &[&cur, &vf],
+        &[&ctx_raw],
+        vec![],
+    ));
+    let mut ctx_cur = ctx_raw;
+    let s_ctx_raw = s_a * sx;
+    let s_ctx = if fx.ctx_shift > 0 {
+        let div_c = s_ctx_raw * ((1u32 << fx.ctx_shift) as f32);
+        let dn = format!("{prefix}_cdiv_c");
+        let dout = format!("{prefix}_cdiv");
+        let fout = format!("{prefix}_cfloor");
+        inits.push(tensor_f32(&dn, &[], &[div_c]));
+        nodes.push(node(
+            "Div",
+            &format!("{prefix}_cdiv_n"),
+            &[&ctx_cur, &dn],
+            &[&dout],
+            vec![],
+        ));
+        nodes.push(node(
+            "Floor",
+            &format!("{prefix}_cfloor_n"),
+            &[&dout],
+            &[&fout],
+            vec![],
+        ));
+        ctx_cur = fout;
+        1.0
+    } else {
+        s_ctx_raw
+    };
+
+    if let Some(wo) = fx.wo {
+        let ctx_q = format!("{prefix}_ctx_q");
+        let ctx_f = format!("{prefix}_ctx_f");
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_qctx"),
+            (&ctx_cur, &ctx_q),
+            (s_ctx, 0),
+            true,
+        );
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_dqctx"),
+            (&ctx_q, &ctx_f),
+            (s_ctx, 0),
+            false,
+        );
+        let wo_wq = format!("{prefix}_wo_wq");
+        let wo_wf = format!("{prefix}_wo_wf");
+        let wo_mm = format!("{prefix}_wo_mm");
+        inits.push(tensor_i8(&wo_wq, &[d as i64, d as i64], wo));
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_dqwo"),
+            (&wo_wq, &wo_wf),
+            (1.0, 0),
+            false,
+        );
+        nodes.push(node(
+            "MatMul",
+            &format!("{prefix}_wo"),
+            &[&ctx_f, &wo_wf],
+            &[&wo_mm],
+            vec![],
+        ));
+        let (wo_fin, s_wo_out) = if fx.out_shift > 0 {
+            let div_c = s_ctx * ((1u32 << fx.out_shift) as f32);
+            let dn = format!("{prefix}_odiv_c");
+            let dout = format!("{prefix}_odiv");
+            let fout = format!("{prefix}_ofloor");
+            inits.push(tensor_f32(&dn, &[], &[div_c]));
+            nodes.push(node(
+                "Div",
+                &format!("{prefix}_odiv_n"),
+                &[&wo_mm, &dn],
+                &[&dout],
+                vec![],
+            ));
+            nodes.push(node(
+                "Floor",
+                &format!("{prefix}_ofloor_n"),
+                &[&dout],
+                &[&fout],
+                vec![],
+            ));
+            (fout, 1.0)
+        } else {
+            (wo_mm, s_ctx)
+        };
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_qwo"),
+            (&wo_fin, out_q),
+            (s_wo_out, 0),
+            true,
+        );
+    } else {
+        add_qdq_pair(
+            nodes,
+            inits,
+            &format!("{prefix}_qctx"),
+            (&ctx_cur, out_q),
+            (s_ctx, 0),
+            true,
+        );
+    }
+}
+
+fn standalone_attn_onnx(fx: &AttnFixture<'_>) -> Vec<u8> {
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    let dims: Vec<i64> = if fx.rank == 3 {
+        vec![1, fx.seq_len as i64, fx.d as i64]
+    } else {
+        vec![fx.seq_len as i64, fx.d as i64]
+    };
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "qx",
+        ("x", "xq"),
+        (fx.scale_x, 0),
+        true,
+    );
+    emit_attn_nodes(&mut nodes, &mut inits, "a", "xq", "yq", fx);
+    let out_scale = if fx.out_shift > 0 || (fx.wo.is_none() && fx.ctx_shift > 0) {
+        1.0
+    } else if fx.score_shift > 0 && fx.score_floor {
+        fx.scale_x
+    } else {
+        fx.scale_x * fx.scale_x * fx.scale_x * ((1u32 << fx.score_shift) as f32)
+    };
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "dqy",
+        ("yq", "y"),
+        (out_scale, 0),
+        false,
+    );
+    build_model_opset(
+        vec![value_info("x", FLOAT, &dims)],
+        vec![value_info("y", FLOAT, &dims)],
+        inits,
+        nodes,
+        14,
+    )
+}
+
+fn multi_head_attn_onnx(batched: bool, causal: bool) -> Vec<u8> {
+    let (s, d, h) = (2usize, 4usize, 2usize);
+    let dh = d / h;
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    let wq: [i8; 16] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1, 0, 0, 1, 0];
+    let wk: [i8; 16] = [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    let wv: [i8; 16] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];
+    let wo: [i8; 16] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+    add_qdq_pair(&mut nodes, &mut inits, "qx", ("x", "xq"), (1.0, 0), true);
+    add_qdq_pair(&mut nodes, &mut inits, "dqx", ("xq", "xf"), (1.0, 0), false);
+    add_qdq_matmul(
+        &mut nodes, &mut inits, "q", "xf", "qq", d, d, &wq, 1.0, 1.0, 0, false,
+    );
+    add_qdq_matmul(
+        &mut nodes, &mut inits, "k", "xf", "kq", d, d, &wk, 1.0, 1.0, 0, false,
+    );
+    add_qdq_matmul(
+        &mut nodes, &mut inits, "v", "xf", "vq", d, d, &wv, 1.0, 1.0, 0, false,
+    );
+    add_qdq_pair(&mut nodes, &mut inits, "dqq", ("qq", "qf"), (1.0, 0), false);
+    add_qdq_pair(&mut nodes, &mut inits, "dqk", ("kq", "kf"), (1.0, 0), false);
+    add_qdq_pair(&mut nodes, &mut inits, "dqv", ("vq", "vf"), (1.0, 0), false);
+
+    if batched {
+        inits.push(tensor_i64("r4", &[4], &[1, s as i64, h as i64, dh as i64]));
+        inits.push(tensor_i64("r3", &[3], &[1, s as i64, d as i64]));
+        nodes.push(node("Reshape", "rq", &["qf", "r4"], &["q4"], vec![]));
+        nodes.push(node(
+            "Transpose",
+            "tq",
+            &["q4"],
+            &["qh"],
+            vec![attr_ints("perm", &[0, 2, 1, 3])],
+        ));
+        nodes.push(node("Reshape", "rk", &["kf", "r4"], &["k4"], vec![]));
+        nodes.push(node(
+            "Transpose",
+            "tk",
+            &["k4"],
+            &["kht"],
+            vec![attr_ints("perm", &[0, 2, 3, 1])],
+        ));
+        nodes.push(node("Reshape", "rv", &["vf", "r4"], &["v4"], vec![]));
+        nodes.push(node(
+            "Transpose",
+            "tv",
+            &["v4"],
+            &["vh"],
+            vec![attr_ints("perm", &[0, 2, 1, 3])],
+        ));
+        nodes.push(node("MatMul", "qk", &["qh", "kht"], &["sc"], vec![]));
+        let rel_in = if causal {
+            inits.push(tensor_bool("cm", &[2, 2], &[true, false, true, true]));
+            inits.push(tensor_f32("cz", &[], &[0.0]));
+            nodes.push(node("Where", "wh", &["cm", "sc", "cz"], &["scm"], vec![]));
+            "scm"
+        } else {
+            "sc"
+        };
+        nodes.push(node("Relu", "rl", &[rel_in], &["aw"], vec![]));
+        nodes.push(node("MatMul", "av", &["aw", "vh"], &["ch"], vec![]));
+        nodes.push(node(
+            "Transpose",
+            "tc",
+            &["ch"],
+            &["ct"],
+            vec![attr_ints("perm", &[0, 2, 1, 3])],
+        ));
+        nodes.push(node("Reshape", "rc", &["ct", "r3"], &["ctx_f"], vec![]));
+    } else {
+        inits.push(tensor_i64("sp", &[2], &[dh as i64, dh as i64]));
+        nodes.push(node(
+            "Split",
+            "sq",
+            &["qf", "sp"],
+            &["q0", "q1"],
+            vec![attr_i("axis", 2)],
+        ));
+        nodes.push(node(
+            "Split",
+            "sk",
+            &["kf", "sp"],
+            &["k0", "k1"],
+            vec![attr_i("axis", 2)],
+        ));
+        nodes.push(node(
+            "Split",
+            "sv",
+            &["vf", "sp"],
+            &["v0", "v1"],
+            vec![attr_i("axis", 2)],
+        ));
+        if causal {
+            inits.push(tensor_bool("cm", &[2, 2], &[true, false, true, true]));
+            inits.push(tensor_f32("cz", &[], &[0.0]));
+        }
+        for hi in 0..h {
+            let kt = format!("kt{hi}");
+            let sc = format!("sc{hi}");
+            let aw = format!("aw{hi}");
+            let ch = format!("ch{hi}");
+            nodes.push(node(
+                "Transpose",
+                &format!("tk{hi}"),
+                &[&format!("k{hi}")],
+                &[&kt],
+                vec![attr_ints("perm", &[0, 2, 1])],
+            ));
+            nodes.push(node(
+                "MatMul",
+                &format!("qk{hi}"),
+                &[&format!("q{hi}"), &kt],
+                &[&sc],
+                vec![],
+            ));
+            let rel_in = if causal {
+                let sm = format!("sm{hi}");
+                nodes.push(node(
+                    "Where",
+                    &format!("wh{hi}"),
+                    &["cm", &sc, "cz"],
+                    &[&sm],
+                    vec![],
+                ));
+                sm
+            } else {
+                sc
+            };
+            nodes.push(node("Relu", &format!("rl{hi}"), &[&rel_in], &[&aw], vec![]));
+            nodes.push(node(
+                "MatMul",
+                &format!("av{hi}"),
+                &[&aw, &format!("v{hi}")],
+                &[&ch],
+                vec![],
+            ));
+        }
+        nodes.push(node(
+            "Concat",
+            "cat",
+            &["ch0", "ch1"],
+            &["ctx_f"],
+            vec![attr_i("axis", 2)],
+        ));
+    }
+
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "qctx",
+        ("ctx_f", "ctx_q"),
+        (1.0, 0),
+        true,
+    );
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "dqctx",
+        ("ctx_q", "ctx_ff"),
+        (1.0, 0),
+        false,
+    );
+    add_qdq_matmul(
+        &mut nodes, &mut inits, "wo", "ctx_ff", "yq", d, d, &wo, 1.0, 1.0, 0, false,
+    );
+    add_qdq_pair(&mut nodes, &mut inits, "dqy", ("yq", "y"), (1.0, 0), false);
+    build_model_opset(
+        vec![value_info("x", FLOAT, &[1, s as i64, d as i64])],
+        vec![value_info("y", FLOAT, &[1, s as i64, d as i64])],
+        inits,
+        nodes,
+        14,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rev_transformer_block_onnx(
+    s: usize,
+    d: usize,
+    wq: &[i8],
+    wk: &[i8],
+    wv: &[i8],
+    wo: Option<&[i8]>,
+    ffn_up: &[i8],
+    ffn_dn: &[i8],
+    qdq_add: bool,
+    causal: bool,
+) -> Vec<u8> {
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    let total = (2 * d) as i64;
+    add_qdq_pair(&mut nodes, &mut inits, "qx", ("x", "xq"), (1.0, 0), true);
+    inits.push(tensor_i64("sp", &[2], &[d as i64, d as i64]));
+    nodes.push(node(
+        "Split",
+        "split0",
+        &["xq", "sp"],
+        &["a0", "b0"],
+        vec![attr_i("axis", 2)],
+    ));
+
+    let fx = AttnFixture {
+        rank: 3,
+        seq_len: s,
+        d,
+        wq,
+        wk,
+        wv,
+        wo,
+        mask: if causal {
+            MaskStyle::WhereBeforeRelu
+        } else {
+            MaskStyle::None
+        },
+        score_shift: 0,
+        score_floor: true,
+        ctx_shift: 0,
+        out_shift: 0,
+        scale_x: 1.0,
+    };
+    emit_attn_nodes(&mut nodes, &mut inits, "b0a", "b0", "attn_q", &fx);
+
+    let a1 = if qdq_add {
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            "dq_a0",
+            ("a0", "a0f"),
+            (1.0, 0),
+            false,
+        );
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            "dq_aq",
+            ("attn_q", "attnf"),
+            (1.0, 0),
+            false,
+        );
+        nodes.push(node("Add", "add_a", &["a0f", "attnf"], &["a1f"], vec![]));
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            "q_a1",
+            ("a1f", "a1"),
+            (1.0, 0),
+            true,
+        );
+        "a1"
+    } else {
+        nodes.push(node("Add", "add_a", &["a0", "attn_q"], &["a1"], vec![]));
+        "a1"
+    };
+
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "dq_a1",
+        (a1, "a1_ffn_in"),
+        (1.0, 0),
+        false,
+    );
+    add_qdq_matmul(
+        &mut nodes,
+        &mut inits,
+        "fup",
+        "a1_ffn_in",
+        "h_q",
+        d,
+        d,
+        ffn_up,
+        1.0,
+        1.0,
+        -128,
+        true,
+    );
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "dq_h",
+        ("h_q", "h_f"),
+        (1.0, -128),
+        false,
+    );
+    add_qdq_matmul(
+        &mut nodes, &mut inits, "fdn", "h_f", "ffn_q", d, d, ffn_dn, 1.0, 1.0, 0, false,
+    );
+
+    let b1 = if qdq_add {
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            "dq_b0",
+            ("b0", "b0f"),
+            (1.0, 0),
+            false,
+        );
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            "dq_fq",
+            ("ffn_q", "ffnf"),
+            (1.0, 0),
+            false,
+        );
+        nodes.push(node("Add", "add_b", &["b0f", "ffnf"], &["b1f"], vec![]));
+        add_qdq_pair(
+            &mut nodes,
+            &mut inits,
+            "q_b1",
+            ("b1f", "b1"),
+            (1.0, 0),
+            true,
+        );
+        "b1"
+    } else {
+        nodes.push(node("Add", "add_b", &["b0", "ffn_q"], &["b1"], vec![]));
+        "b1"
+    };
+
+    nodes.push(node(
+        "Concat",
+        "cat0",
+        &[a1, b1],
+        &["joined"],
+        vec![attr_i("axis", 2)],
+    ));
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "dqy",
+        ("joined", "y"),
+        (1.0, 0),
+        false,
+    );
+    build_model_opset(
+        vec![value_info("x", FLOAT, &[1, s as i64, total])],
+        vec![value_info("y", FLOAT, &[1, s as i64, total])],
+        inits,
+        nodes,
+        14,
+    )
+}
+
+fn verify_rmir_roundtrip(prog: &SiliconProgram, samples: &[Vec<u32>]) {
+    let ast = recant_syntax::parse_checked(&prog.source).expect("parse_checked");
+    let module = recant_mir::lower::lower(&ast).expect("lower");
+    let checked = recant_mir::wf::check(&module).expect("wf");
+    assert_eq!(
+        audit(&module).classification,
+        ChargeClassification::ZeroBurn
+    );
+    let mut rmir_muls = 0usize;
+    for instr in module
+        .procs
+        .iter()
+        .chain(std::iter::once(&module.main))
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+    {
+        assert!(!matches!(instr, Instr::Mem { .. } | Instr::Flag { .. }));
+        if let Instr::Update { e, .. } = instr
+            && e.any_bin(|op| op == BinOp::Mul)
+        {
+            rmir_muls += 1;
+        }
+    }
+    assert_eq!(rmir_muls, prog.stats.mul_taps + prog.stats.dynamic_mul_ops);
+    let mask = prog.mask();
+    let zeros = prog.zero_indices();
+    for start in samples {
+        let want = prog.eval_forward(start).expect("eval_forward");
+        let end = interp::run(&checked, Dir::Forward, DEFAULT_FUEL, DEFAULT_BUDGET, start)
+            .expect("rmir forward");
+        let got: Vec<u32> = end.iter().map(|&w| w & mask).collect();
+        assert_eq!(got, want, "forward mismatch on start={start:?}");
+        for &z in &zeros {
+            assert_eq!(got[z], 0, "zero var {} dirty", prog.vars[z]);
+        }
+        let back = interp::run(&checked, Dir::Backward, DEFAULT_FUEL, DEFAULT_BUDGET, &end)
+            .expect("rmir backward");
+        let got_back: Vec<u32> = back.iter().map(|&w| w & mask).collect();
+        let want_back = prog.eval_backward(&got).expect("eval_backward");
+        assert_eq!(got_back, *start, "backward restore failed");
+        assert_eq!(want_back, *start, "eval_backward mismatch");
+    }
+}
+
+#[test]
+fn standalone_rev_attention_causal_bidirectional_shifts_and_regimes() {
+    let wq: [i8; 4] = [1, 0, -1, 1];
+    let wk: [i8; 4] = [1, -1, 0, 1];
+    let wv: [i8; 4] = [1, 0, 1, -1];
+    let wo: [i8; 4] = [1, -1, 0, 1];
+
+    for (rank, mask, want_causal, want_dyn_muls) in [
+        (3, MaskStyle::WhereBeforeRelu, true, 12usize),
+        (3, MaskStyle::WhereAfterRelu, true, 12),
+        (3, MaskStyle::WhereInverted, true, 12),
+        (2, MaskStyle::MulBinaryFloat, true, 12),
+        (3, MaskStyle::None, false, 16),
+    ] {
+        let bytes = standalone_attn_onnx(&AttnFixture {
+            rank,
+            seq_len: 2,
+            d: 2,
+            wq: &wq,
+            wk: &wk,
+            wv: &wv,
+            wo: Some(&wo),
+            mask,
+            score_shift: 1,
+            score_floor: true,
+            ctx_shift: 0,
+            out_shift: 0,
+            scale_x: 1.0,
+        });
+        let prog = silicon::import(
+            &bytes,
+            SiliconOptions::new(6).with_overflow(SiliconOverflow::ModularWrap),
+        )
+        .expect("import attention");
+        assert_eq!(prog.stats.mul_taps, 0);
+        assert_eq!(prog.stats.dynamic_mul_ops, want_dyn_muls);
+        assert_eq!(prog.stats.classify_regime(), WeightRegime::TernaryW158);
+        let SiliconKind::RevAttention(ref a) = prog.kind else {
+            panic!("expected RevAttention");
+        };
+        assert_eq!(a.causal, want_causal);
+        assert_eq!(a.score_shift, 1);
+        let mut s0 = vec![0u32; prog.vars.len()];
+        s0[0] = 2;
+        s0[1] = 1;
+        s0[2] = 3;
+        s0[3] = 62;
+        let mut s1 = vec![0u32; prog.vars.len()];
+        s1[0] = 63;
+        s1[1] = 3;
+        s1[2] = 2;
+        s1[3] = 1;
+        s1[4] = 5;
+        verify_rmir_roundtrip(&prog, &[s0, s1]);
+    }
+
+    let w4_q: [i8; 4] = [3, -5, 7, 1];
+    let w4_k: [i8; 4] = [-3, 5, 1, -7];
+    let w4_v: [i8; 4] = [5, -3, 2, 3];
+    let bytes_w4 = standalone_attn_onnx(&AttnFixture {
+        rank: 3,
+        seq_len: 2,
+        d: 2,
+        wq: &w4_q,
+        wk: &w4_k,
+        wv: &w4_v,
+        wo: None,
+        mask: MaskStyle::WhereBeforeRelu,
+        score_shift: 0,
+        score_floor: true,
+        ctx_shift: 1,
+        out_shift: 0,
+        scale_x: 1.0,
+    });
+    let prog_csd = silicon::import(
+        &bytes_w4,
+        SiliconOptions::new(6)
+            .with_target(SiliconTarget::RevAttention)
+            .with_overflow(SiliconOverflow::ModularWrap),
+    )
+    .expect("w4 csd");
+    let prog_mul = silicon::import(
+        &bytes_w4,
+        SiliconOptions::new(6)
+            .with_target(SiliconTarget::RevAttention)
+            .with_lowering(SiliconLowering::GeneralMul)
+            .with_overflow(SiliconOverflow::ModularWrap),
+    )
+    .expect("w4 mul");
+    assert_eq!(prog_csd.stats.classify_regime(), WeightRegime::GeneralCsd);
+    assert_eq!(prog_csd.stats.mul_taps, 0);
+    assert_eq!(prog_mul.stats.classify_regime(), WeightRegime::GeneralMul);
+    assert!(prog_mul.stats.mul_taps > 0);
+    assert_eq!(
+        prog_csd.stats.dynamic_mul_ops,
+        prog_mul.stats.dynamic_mul_ops
+    );
+
+    let mut st = vec![0u32; prog_csd.vars.len()];
+    st[0] = 2;
+    st[1] = 61;
+    st[2] = 3;
+    st[3] = 1;
+    assert_eq!(
+        prog_csd.eval_forward(&st).unwrap()[prog_csd.output_vars.clone()],
+        prog_mul.eval_forward(&st).unwrap()[prog_mul.output_vars.clone()]
+    );
+    verify_rmir_roundtrip(&prog_csd, &[st.clone()]);
+    verify_rmir_roundtrip(&prog_mul, &[st]);
+}
+
+#[test]
+fn multi_head_batched_and_split_attention_match_bit_exact() {
+    let batched = multi_head_attn_onnx(true, true);
+    let split = multi_head_attn_onnx(false, true);
+    let opts = SiliconOptions::new(6).with_overflow(SiliconOverflow::ModularWrap);
+    let pb = silicon::import(&batched, opts).expect("batched mha");
+    let ps = silicon::import(&split, opts).expect("split mha");
+    let SiliconKind::RevAttention(ref ab) = pb.kind else {
+        panic!("expected RevAttention");
+    };
+    let SiliconKind::RevAttention(ref a_s) = ps.kind else {
+        panic!("expected RevAttention");
+    };
+    assert_eq!(ab.num_heads, 2);
+    assert_eq!(a_s.num_heads, 2);
+    assert!(ab.causal && a_s.causal);
+
+    let mut st = vec![0u32; pb.vars.len()];
+    for (i, val) in [1u32, 2, 63, 3, 2, 62, 1, 2].into_iter().enumerate() {
+        st[i] = val;
+    }
+    assert_eq!(
+        pb.eval_forward(&st).unwrap()[pb.output_vars.clone()],
+        ps.eval_forward(&st).unwrap()[ps.output_vars.clone()]
+    );
+    verify_rmir_roundtrip(&pb, &[st.clone()]);
+    verify_rmir_roundtrip(&ps, &[st]);
+}
+
+#[test]
+fn complete_two_stream_rev_transformer_block_forward_and_algebraic_inverse() {
+    let wq: [i8; 4] = [1, 0, -1, 1];
+    let wk: [i8; 4] = [1, -1, 0, 1];
+    let wv: [i8; 4] = [1, 0, 1, -1];
+    let wo: [i8; 4] = [1, 0, -1, 1];
+    let fup: [i8; 4] = [1, -1, 0, 1];
+    let fdn: [i8; 4] = [1, 0, -1, 1];
+
+    for (qdq_add, with_wo) in [(false, false), (true, true)] {
+        let bytes = rev_transformer_block_onnx(
+            2,
+            2,
+            &wq,
+            &wk,
+            &wv,
+            with_wo.then_some(&wo[..]),
+            &fup,
+            &fdn,
+            qdq_add,
+            true,
+        );
+        let prog_auto = silicon::import(
+            &bytes,
+            SiliconOptions::new(6).with_overflow(SiliconOverflow::ModularWrap),
+        )
+        .expect("auto rev transformer block");
+        let prog_explicit = silicon::import(
+            &bytes,
+            SiliconOptions::new(6)
+                .with_target(SiliconTarget::RevTransformerBlock)
+                .with_overflow(SiliconOverflow::ModularWrap),
+        )
+        .expect("explicit rev transformer block");
+        assert_eq!(prog_auto.source, prog_explicit.source);
+        assert!(matches!(prog_auto.kind, SiliconKind::RevTransformer(_)));
+        assert_eq!(prog_auto.input_vars, prog_auto.output_vars);
+        assert_eq!(prog_auto.stats.mul_taps, 0);
+        assert_eq!(prog_auto.stats.dynamic_mul_ops, 12);
+
+        let mut st = vec![0u32; prog_auto.vars.len()];
+        for (i, val) in [3u32, 62, 1, 2, 63, 4, 2, 61].into_iter().enumerate() {
+            st[i] = val;
+        }
+        verify_rmir_roundtrip(&prog_auto, &[st]);
+    }
+}
+
+#[test]
+fn pure_int8_qlinear_attention_with_int8_div_and_where() {
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    add_qparams(&mut inits, "qa", 1.0, 0);
+    add_qparams(&mut inits, "qw", 1.0, 0);
+    add_qparams(&mut inits, "qy", 1.0, 0);
+    inits.push(tensor_i8("wq", &[2, 2], &[1, 0, 0, 1]));
+    inits.push(tensor_i8("wk", &[2, 2], &[1, 0, 0, -1]));
+    inits.push(tensor_i8("wv", &[2, 2], &[0, 1, 1, 0]));
+    for (name, w, out) in [("mq", "wq", "q"), ("mk", "wk", "k"), ("mv", "wv", "v")] {
+        nodes.push(node(
+            "QLinearMatMul",
+            name,
+            &["x", "qa_s", "qa_z", w, "qw_s", "qw_z", "qy_s", "qy_z"],
+            &[out],
+            vec![],
+        ));
+    }
+    nodes.push(node(
+        "Transpose",
+        "tk",
+        &["k"],
+        &["kt"],
+        vec![attr_ints("perm", &[0, 2, 1])],
+    ));
+    nodes.push(node(
+        "QLinearMatMul",
+        "qk",
+        &["q", "qy_s", "qy_z", "kt", "qy_s", "qy_z", "qy_s", "qy_z"],
+        &["sc"],
+        vec![],
+    ));
+    inits.push(tensor_bool("cm", &[2, 2], &[true, false, true, true]));
+    inits.push(tensor_i8("cz", &[], &[0]));
+    nodes.push(node("Where", "wh", &["cm", "sc", "cz"], &["sm"], vec![]));
+    nodes.push(node("Relu", "rl", &["sm"], &["sr"], vec![]));
+    inits.push(tensor_i8("d2", &[], &[2]));
+    nodes.push(node("Div", "dv", &["sr", "d2"], &["aw"], vec![]));
+    nodes.push(node(
+        "QLinearMatMul",
+        "av",
+        &["aw", "qy_s", "qy_z", "v", "qy_s", "qy_z", "qy_s", "qy_z"],
+        &["y"],
+        vec![],
+    ));
+    let bytes = build_model_opset(
+        vec![value_info("x", INT8, &[1, 2, 2])],
+        vec![value_info("y", INT8, &[1, 2, 2])],
+        inits,
+        nodes,
+        14,
+    );
+    let prog = silicon::import(
+        &bytes,
+        SiliconOptions::new(6).with_overflow(SiliconOverflow::ModularWrap),
+    )
+    .expect("pure int8 qlinear attention");
+    let SiliconKind::RevAttention(ref a) = prog.kind else {
+        panic!("expected RevAttention");
+    };
+    assert!(a.causal && a.scores_quantized_i8 && a.score_shift == 1 && a.score_shift_exact_floor);
+    let mut st = vec![0u32; prog.vars.len()];
+    st[0] = 3;
+    st[1] = 1;
+    st[2] = 2;
+    st[3] = 63;
+    verify_rmir_roundtrip(&prog, &[st]);
+}
+
+#[test]
+fn exact_mode_range_prover_and_fail_closed_invariants() {
+    let exact_bytes = standalone_attn_onnx(&AttnFixture {
+        rank: 3,
+        seq_len: 2,
+        d: 1,
+        wq: &[1],
+        wk: &[1],
+        wv: &[1],
+        wo: None,
+        mask: MaskStyle::WhereBeforeRelu,
+        score_shift: 9,
+        score_floor: true,
+        ctx_shift: 7,
+        out_shift: 0,
+        scale_x: 1.0,
+    });
+    let err15 = silicon::import(&exact_bytes, SiliconOptions::new(15)).unwrap_err();
+    assert!(
+        err15.to_string().contains("requires width >= 16"),
+        "{err15}"
+    );
+    let ok16 = silicon::import(&exact_bytes, SiliconOptions::new(16)).expect("exact 16-bit");
+    assert_eq!(ok16.arithmetic_label(), "exact_no_overflow");
+    let mut st16 = vec![0u32; ok16.vars.len()];
+    st16[0] = ((-128i32) as u32) & 0xffff;
+    st16[1] = 127;
+    verify_rmir_roundtrip(&ok16, &[st16]);
+
+    let bounded_bytes = standalone_attn_onnx(&AttnFixture {
+        rank: 3,
+        seq_len: 2,
+        d: 2,
+        wq: &[1, 0, 0, 1],
+        wk: &[1, 0, 0, 1],
+        wv: &[1, 0, 0, 1],
+        wo: None,
+        mask: MaskStyle::WhereBeforeRelu,
+        score_shift: 2,
+        score_floor: true,
+        ctx_shift: 0,
+        out_shift: 0,
+        scale_x: 1.0,
+    });
+    assert!(
+        silicon::import(
+            &bounded_bytes,
+            SiliconOptions::new(8).with_input_range(-3, 3)
+        )
+        .is_ok()
+    );
+    let p_b = silicon::import(
+        &bounded_bytes,
+        SiliconOptions::new(8).with_input_range(-3, 3),
+    )
+    .expect("bounded exact");
+    assert_eq!(p_b.arithmetic_label(), "exact_bounded_input");
+    assert!(silicon::import(&bounded_bytes, SiliconOptions::new(8)).is_err());
+
+    let unfloored = standalone_attn_onnx(&AttnFixture {
+        rank: 3,
+        seq_len: 2,
+        d: 1,
+        wq: &[1],
+        wk: &[1],
+        wv: &[1],
+        wo: None,
+        mask: MaskStyle::WhereBeforeRelu,
+        score_shift: 9,
+        score_floor: false,
+        ctx_shift: 7,
+        out_shift: 0,
+        scale_x: 1.0,
+    });
+    let err_uf = silicon::import(&unfloored, SiliconOptions::new(16)).unwrap_err();
+    assert!(err_uf.to_string().contains("Floor"), "{err_uf}");
+    assert!(
+        silicon::import(
+            &unfloored,
+            SiliconOptions::new(16).with_overflow(SiliconOverflow::ModularWrap)
+        )
+        .is_ok()
+    );
+
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    add_qdq_pair(&mut nodes, &mut inits, "qx", ("x", "xq"), (1.0, 0), true);
+    add_qdq_pair(&mut nodes, &mut inits, "dqx", ("xq", "xf"), (1.0, 0), false);
+    add_qdq_matmul(
+        &mut nodes,
+        &mut inits,
+        "q",
+        "xf",
+        "qq",
+        1,
+        1,
+        &[1],
+        1.0,
+        1.0,
+        0,
+        false,
+    );
+    add_qdq_matmul(
+        &mut nodes,
+        &mut inits,
+        "k",
+        "xf",
+        "kq",
+        1,
+        1,
+        &[1],
+        1.0,
+        1.0,
+        0,
+        false,
+    );
+    add_qdq_matmul(
+        &mut nodes,
+        &mut inits,
+        "v",
+        "xf",
+        "vq",
+        1,
+        1,
+        &[1],
+        1.0,
+        1.0,
+        0,
+        false,
+    );
+    add_qdq_pair(&mut nodes, &mut inits, "dqq", ("qq", "qf"), (1.0, 0), false);
+    add_qdq_pair(&mut nodes, &mut inits, "dqk", ("kq", "kf"), (1.0, 0), false);
+    add_qdq_pair(&mut nodes, &mut inits, "dqv", ("vq", "vf"), (1.0, 0), false);
+    nodes.push(node(
+        "Transpose",
+        "tr",
+        &["kf"],
+        &["kt"],
+        vec![attr_ints("perm", &[0, 2, 1])],
+    ));
+    nodes.push(node("MatMul", "qk", &["qf", "kt"], &["sc"], vec![]));
+    inits.push(tensor_bool("badm", &[2, 2], &[true, true, false, true]));
+    inits.push(tensor_f32("cz", &[], &[0.0]));
+    nodes.push(node("Where", "wh", &["badm", "sc", "cz"], &["sm"], vec![]));
+    nodes.push(node("Relu", "rl", &["sm"], &["aw"], vec![]));
+    nodes.push(node("MatMul", "av", &["aw", "vf"], &["ctx"], vec![]));
+    add_qdq_pair(
+        &mut nodes,
+        &mut inits,
+        "qctx",
+        ("ctx", "yq"),
+        (1.0, 0),
+        true,
+    );
+    add_qdq_pair(&mut nodes, &mut inits, "dqy", ("yq", "y"), (1.0, 0), false);
+    let bad_mask = build_model_opset(
+        vec![value_info("x", FLOAT, &[1, 2, 1])],
+        vec![value_info("y", FLOAT, &[1, 2, 1])],
+        inits,
+        nodes,
+        14,
+    );
+    let mask_err = silicon::import(
+        &bad_mask,
+        SiliconOptions::new(8).with_overflow(SiliconOverflow::ModularWrap),
+    )
+    .unwrap_err();
+    assert!(mask_err.to_string().contains("causal"), "{mask_err}");
+
+    let block_bytes = rev_transformer_block_onnx(
+        2,
+        2,
+        &[1, 0, 0, 1],
+        &[1, 0, 0, 1],
+        &[1, 0, 0, 1],
+        None,
+        &[1, 0, 0, 1],
+        &[1, 0, 0, 1],
+        false,
+        true,
+    );
+    assert!(silicon::import(&block_bytes, SiliconOptions::new(16)).is_err());
+}

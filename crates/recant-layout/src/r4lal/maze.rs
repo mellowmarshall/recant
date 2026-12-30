@@ -56,6 +56,8 @@ pub(crate) struct Maze {
     stamp: Vec<u32>,
     from: Vec<u32>,
     epoch: u32,
+    heap: BinaryHeap<Reverse<(u64, u64, u32)>>,
+    occ_buf: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +116,8 @@ impl Maze {
             stamp: vec![0; n],
             from: vec![0; n],
             epoch: 0,
+            heap: BinaryHeap::new(),
+            occ_buf: Vec::new(),
         }
     }
 
@@ -182,6 +186,62 @@ impl Maze {
         .into_iter()
     }
 
+    fn search_pair(
+        &mut self,
+        start: Node,
+        goal: Node,
+        req_id: u32,
+        pressure: u64,
+        margin: i32,
+    ) -> Option<Vec<Node>> {
+        self.epoch += 1;
+        let area = Window {
+            x0: start.x.min(goal.x) - margin,
+            x1: start.x.max(goal.x) + margin,
+            y0: start.y.min(goal.y) - margin,
+            y1: start.y.max(goal.y) + margin,
+        };
+        let si = self.index(start);
+        let gi = self.index(goal);
+        (self.stamp[si], self.cost[si], self.from[si]) = (self.epoch, 0, si as u32);
+        let h0 = ((start.x - goal.x).abs() + (start.y - goal.y).abs()) as u64 * STEP;
+        self.heap.clear();
+        self.heap.push(Reverse((h0, 0u64, si as u32)));
+        while let Some(Reverse((_, g, i))) = self.heap.pop() {
+            let i = i as usize;
+            if g > self.cost[i] {
+                continue;
+            }
+            if i == gi {
+                let mut path = vec![goal];
+                let mut k = i;
+                while self.from[k] as usize != k {
+                    k = self.from[k] as usize;
+                    path.push(self.node(k));
+                }
+                return Some(path);
+            }
+            let n = self.node(i);
+            for (m, step) in self.neighbors(n) {
+                if !self.inside(m) || !area.has(m) {
+                    continue;
+                }
+                let j = self.index(m);
+                if self.owner[j] != FREE && self.owner[j] != req_id {
+                    continue;
+                }
+                let busy = u64::from(self.users[j]) * pressure;
+                let next = g + step + u64::from(self.history[j]) * HISTORY + busy;
+                if self.stamp[j] != self.epoch || next < self.cost[j] {
+                    (self.stamp[j], self.cost[j], self.from[j]) = (self.epoch, next, i as u32);
+                    let h = ((m.x - goal.x).abs() + (m.y - goal.y).abs()) as u64 * STEP;
+                    self.heap.push(Reverse((next + h, next, j as u32)));
+                }
+            }
+        }
+        None
+    }
+
     fn search(
         &mut self,
         tree: &BTreeSet<Node>,
@@ -193,13 +253,14 @@ impl Maze {
         self.epoch += 1;
         let target = Window::around(goals.iter(), 0);
         let area = Window::around(goals.iter().chain(tree), margin);
-        let mut heap = BinaryHeap::new();
+        self.heap.clear();
         for &n in tree {
             let i = self.index(n);
             (self.stamp[i], self.cost[i], self.from[i]) = (self.epoch, 0, i as u32);
-            heap.push(Reverse((target.distance(n) * STEP, 0u64, i as u32)));
+            self.heap
+                .push(Reverse((target.distance(n) * STEP, 0u64, i as u32)));
         }
-        while let Some(Reverse((_, g, i))) = heap.pop() {
+        while let Some(Reverse((_, g, i))) = self.heap.pop() {
             let i = i as usize;
             if g > self.cost[i] {
                 continue;
@@ -227,7 +288,7 @@ impl Maze {
                 if self.stamp[j] != self.epoch || next < self.cost[j] {
                     (self.stamp[j], self.cost[j], self.from[j]) = (self.epoch, next, i as u32);
                     let f = next + target.distance(m) * STEP;
-                    heap.push(Reverse((f, next, j as u32)));
+                    self.heap.push(Reverse((f, next, j as u32)));
                 }
             }
         }
@@ -235,12 +296,22 @@ impl Maze {
     }
 
     fn route_net(&mut self, req: &NetReq, pressure: u64, round: i32) -> Result<Wiring, String> {
+        let margin = req.margin + round / 4;
+        if req.terms.len() == 2 && req.terms[0].len() == 1 && req.terms[1].len() == 1 {
+            let (start, goal) = (req.terms[0][0], req.terms[1][0]);
+            let path = self
+                .search_pair(start, goal, req.id, pressure, margin)
+                .or_else(|| self.search_pair(start, goal, req.id, pressure, self.nx.max(self.ny)))
+                .ok_or_else(|| format!("no route for net {}", req.name))?;
+            return Ok(Wiring {
+                edges: path.windows(2).map(|w| (w[0], w[1])).collect(),
+            });
+        }
         let mut tree: BTreeSet<Node> = req.terms[0].iter().copied().collect();
         let mut rest: Vec<&Vec<Node>> = req.terms[1..].iter().collect();
         let mut out = Wiring::default();
         while !rest.is_empty() {
             let goals: BTreeSet<Node> = rest.iter().flat_map(|t| t.iter().copied()).collect();
-            let margin = req.margin + round / 4;
             let path = self
                 .search(&tree, &goals, req, pressure, margin)
                 .or_else(|| self.search(&tree, &goals, req, pressure, self.nx.max(self.ny)))
@@ -258,9 +329,17 @@ impl Maze {
     }
 
     fn occupy(&mut self, w: &Wiring, add: bool) {
-        let nodes: BTreeSet<Node> = w.edges.iter().flat_map(|e| [e.0, e.1]).collect();
-        for n in nodes {
-            let i = self.index(n);
+        if w.edges.is_empty() {
+            return;
+        }
+        self.occ_buf.clear();
+        for &(a, b) in &w.edges {
+            self.occ_buf.push(self.index(a));
+            self.occ_buf.push(self.index(b));
+        }
+        self.occ_buf.sort_unstable();
+        self.occ_buf.dedup();
+        for &i in &self.occ_buf {
             if add {
                 self.users[i] += 1;
             } else {

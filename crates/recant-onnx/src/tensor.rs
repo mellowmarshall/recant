@@ -25,6 +25,8 @@ pub const INT8: i32 = 3;
 pub const INT32: i32 = 6;
 /// `TensorProto.DataType.INT64`.
 pub const INT64: i32 = 7;
+#[doc = "`TensorProto.DataType.BOOL`."]
+pub const BOOL: i32 = 9;
 
 /// The most elements one tensor holds: 2^20 (the ROM holds at most as
 /// many words, `emit::MAX_ROM_WORDS`).
@@ -127,6 +129,41 @@ impl Tensor {
                 .map(|c| f32::from_le_bytes(*c))
                 .collect(),
             Data::Floats(v) => v.iter().map(|w| f32::from_bits(*w)).collect(),
+            _ => return Err(self.bad("data is not in the field its data type uses")),
+        };
+        self.counted(out)
+    }
+
+    #[doc = "Its elements as booleans: `BOOL` only."]
+    pub fn bools(&self) -> Result<Vec<bool>, ImportError> {
+        if self.dtype != BOOL {
+            return Err(self.dtype_error(self.dtype));
+        }
+        let n = self.count()?;
+        let out: Vec<bool> = match &self.data {
+            Data::Empty if n == 0 => Vec::new(),
+            Data::Raw(b) if b.len() == n => {
+                let mut res = Vec::with_capacity(n);
+                for &v in b {
+                    match v {
+                        0 => res.push(false),
+                        1 => res.push(true),
+                        _ => return Err(self.bad("boolean value is not 0 or 1")),
+                    }
+                }
+                res
+            }
+            Data::Int32(v) => {
+                let mut res = Vec::with_capacity(v.len());
+                for &x in v {
+                    match x {
+                        0 => res.push(false),
+                        1 => res.push(true),
+                        _ => return Err(self.bad("boolean value is not 0 or 1")),
+                    }
+                }
+                res
+            }
             _ => return Err(self.bad("data is not in the field its data type uses")),
         };
         self.counted(out)

@@ -16,6 +16,7 @@ mod rev_linear;
 mod revnet;
 mod rmir;
 mod silicon;
+mod silicon_attn;
 mod spatial_emit;
 mod spatial_map;
 mod tcn;

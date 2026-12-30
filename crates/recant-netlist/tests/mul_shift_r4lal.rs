@@ -218,3 +218,237 @@ fn staged_useful_ops_never_exceed_direct_and_wide_scratch_proof_is_sound() {
         }
     }
 }
+
+#[test]
+fn inplace_mul_squaring_and_known_zero_bits_match_exact_modular_arithmetic() {
+    let sq_src = "a y\n\nprocedure main\n  y += a * a;\n  y -= a * a\n";
+    let (m_sq, net_sq) = lower_rc_source_r4lal("mul4_sq", sq_src, 4, &[]).unwrap();
+    assert!(net_sq.zero_garbage && net_sq.dirty_scratch_bits == 0);
+    for a in 0..16u32 {
+        for y in 0..16u32 {
+            assert_eq!(net_sq.simulate(&[a, y]).unwrap(), vec![a, y]);
+        }
+    }
+    let sq1_src = "a y\n\nprocedure main\n  y += a * a\n";
+    let (_, net_sq1) = lower_rc_source_r4lal("mul4_sq1", sq1_src, 4, &[]).unwrap();
+    assert!(net_sq1.zero_garbage);
+    for a in 0..16u32 {
+        for y in 0..16u32 {
+            let want = y.wrapping_add(a.wrapping_mul(a)) & 0xf;
+            let out = net_sq1.simulate(&[a, y]).unwrap();
+            assert_eq!(out, vec![a, want]);
+            assert_eq!(net_sq1.simulate_reverse(&out).unwrap(), vec![a, y]);
+        }
+    }
+
+    let masked = "v s aw y\n\n\
+        procedure main\n\
+          aw ^= ((s & 0x7) & (((s & 0xf) >> 3) - 1)) >> 1;\n\
+          y += v * aw;\n\
+          aw ^= ((s & 0x7) & (((s & 0xf) >> 3) - 1)) >> 1\n";
+    let (_, net_m) = lower_rc_source_r4lal("mul4_masked", masked, 4, &["aw"]).unwrap();
+    assert!(net_m.zero_garbage && net_m.dirty_scratch_bits == 0);
+    for v in 0..16u32 {
+        for s in 0..16u32 {
+            let y = (v ^ s) & 0xf;
+            let aw = if (s & 8) == 0 { (s & 7) >> 1 } else { 0 };
+            let want = y.wrapping_add(v.wrapping_mul(aw)) & 0xf;
+            let out = net_m.simulate(&[v, s, 0, y]).unwrap();
+            assert_eq!(out, vec![v, s, 0, want], "v={v} s={s}");
+            assert_eq!(net_m.simulate_reverse(&out).unwrap(), vec![v, s, 0, y]);
+        }
+    }
+    let _ = m_sq;
+}
+
+#[test]
+fn fast_useful_logic_ops_matches_quadratic_reference_over_random_circuits() {
+    use recant_netlist::optical::RevCircuit;
+
+    fn xor_ct(g: RevGate) -> Option<([Option<usize>; 2], usize)> {
+        match g {
+            RevGate::Not { target } => Some(([None, None], target)),
+            RevGate::Cnot { control, target } => Some(([Some(control), None], target)),
+            RevGate::Toffoli {
+                control1,
+                control2,
+                target,
+            } => Some(([Some(control1), Some(control2)], target)),
+            RevGate::Swap { .. } | RevGate::Fredkin { .. } | RevGate::OeoAbsorb { .. } => None,
+        }
+    }
+    fn all_wr(g: RevGate) -> ([Option<usize>; 3], [Option<usize>; 2]) {
+        match g {
+            RevGate::Not { target } | RevGate::OeoAbsorb { target } => {
+                ([Some(target), None, None], [Some(target), None])
+            }
+            RevGate::Swap { a, b } => ([Some(a), Some(b), None], [Some(a), Some(b)]),
+            RevGate::Cnot { control, target } => {
+                ([Some(control), Some(target), None], [Some(target), None])
+            }
+            RevGate::Toffoli {
+                control1,
+                control2,
+                target,
+            } => (
+                [Some(control1), Some(control2), Some(target)],
+                [Some(target), None],
+            ),
+            RevGate::Fredkin { control, a, b } => {
+                ([Some(control), Some(a), Some(b)], [Some(a), Some(b)])
+            }
+        }
+    }
+    fn commute(a: RevGate, b: RevGate) -> bool {
+        if let (Some((ca, ta)), Some((cb, tb))) = (xor_ct(a), xor_ct(b)) {
+            let a_hits = cb.into_iter().flatten().any(|x| x == ta);
+            let b_hits = ca.into_iter().flatten().any(|x| x == tb);
+            return !a_hits && !b_hits;
+        }
+        let (aa, wa) = all_wr(a);
+        let (ab, wb) = all_wr(b);
+        let a_hits = wa
+            .into_iter()
+            .flatten()
+            .any(|w| ab.into_iter().flatten().any(|x| w == x));
+        let b_hits = wb
+            .into_iter()
+            .flatten()
+            .any(|w| aa.into_iter().flatten().any(|x| w == x));
+        !a_hits && !b_hits
+    }
+    fn same_inv(a: RevGate, b: RevGate) -> bool {
+        match (a, b) {
+            (RevGate::Swap { a: a1, b: b1 }, RevGate::Swap { a: a2, b: b2 }) => {
+                (a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)
+            }
+            (
+                RevGate::Cnot {
+                    control: c1,
+                    target: t1,
+                },
+                RevGate::Cnot {
+                    control: c2,
+                    target: t2,
+                },
+            ) => c1 == c2 && t1 == t2,
+            (
+                RevGate::Toffoli {
+                    control1: a1,
+                    control2: b1,
+                    target: t1,
+                },
+                RevGate::Toffoli {
+                    control1: a2,
+                    control2: b2,
+                    target: t2,
+                },
+            ) => t1 == t2 && ((a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)),
+            (
+                RevGate::Fredkin {
+                    control: c1,
+                    a: a1,
+                    b: b1,
+                },
+                RevGate::Fredkin {
+                    control: c2,
+                    a: a2,
+                    b: b2,
+                },
+            ) => c1 == c2 && ((a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)),
+            _ => false,
+        }
+    }
+    fn ref_useful(gates: &[RevGate]) -> u64 {
+        let mut cur: Vec<RevGate> = gates
+            .iter()
+            .copied()
+            .filter(|g| !matches!(g, RevGate::Not { .. }))
+            .collect();
+        loop {
+            let mut next: Vec<RevGate> = Vec::with_capacity(cur.len());
+            let mut changed = false;
+            for g in cur {
+                let mut pos = None;
+                for i in (0..next.len()).rev() {
+                    if same_inv(next[i], g) {
+                        pos = Some(i);
+                        break;
+                    }
+                    if !commute(next[i], g) {
+                        break;
+                    }
+                }
+                if let Some(i) = pos {
+                    next.remove(i);
+                    changed = true;
+                } else {
+                    next.push(g);
+                }
+            }
+            cur = next;
+            if !changed {
+                break;
+            }
+        }
+        cur.into_iter()
+            .filter(|g| !matches!(g, RevGate::Swap { .. } | RevGate::OeoAbsorb { .. }))
+            .count() as u64
+    }
+
+    let mut rng = 0x5eed_cafe_1234_5678u64;
+    let mut next_u = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng as usize
+    };
+    let n_wires = 6usize;
+    for trial in 0..200usize {
+        let len = 8 + (next_u() % 28);
+        let mut gates = Vec::with_capacity(len * 2);
+        for _ in 0..len {
+            let a = next_u() % n_wires;
+            let mut b = next_u() % n_wires;
+            while b == a {
+                b = (b + 1) % n_wires;
+            }
+            let mut c = next_u() % n_wires;
+            while c == a || c == b {
+                c = (c + 1) % n_wires;
+            }
+            let g = match next_u() % 5 {
+                0 => RevGate::Not { target: a },
+                1 => RevGate::Cnot {
+                    control: a,
+                    target: b,
+                },
+                2 => RevGate::Toffoli {
+                    control1: a,
+                    control2: b,
+                    target: c,
+                },
+                3 => RevGate::Swap { a, b },
+                _ => RevGate::Fredkin {
+                    control: a,
+                    a: b,
+                    b: c,
+                },
+            };
+            gates.push(g);
+        }
+        if trial % 2 == 0 {
+            let mirror: Vec<RevGate> = gates.iter().rev().copied().collect();
+            gates.extend(mirror);
+        }
+        let circ =
+            RevCircuit::from_gates(vec!["x".into()], n_wires, vec![], 0, gates.clone()).unwrap();
+        let net = lower_rev_circuit_r4lal(&circ, "rand").unwrap();
+        let want = ref_useful(&gates);
+        assert_eq!(
+            net.metrics.useful_logic_ops, want,
+            "trial {trial}: fast {} != ref {want}",
+            net.metrics.useful_logic_ops
+        );
+    }
+}

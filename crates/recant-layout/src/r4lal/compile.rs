@@ -199,7 +199,7 @@ pub fn compile_onnx(
         zero: &zero,
     };
     let mut build = compile_rc(&source, lib, setup)?;
-    let arith = prog.overflow.as_str();
+    let arith = prog.arithmetic_label();
     build.arithmetic = arith;
     build.asta.arithmetic = Some(arith.to_string());
     Ok((prog, build))

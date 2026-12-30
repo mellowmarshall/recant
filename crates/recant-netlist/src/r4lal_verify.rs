@@ -1,6 +1,6 @@
 #![doc = "Verification, commuting useful-op cancellation, and structural metrics for bijective R4LAL-2W netlists."]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::adiabatic::ClockPhase;
 use crate::optical::RevGate;
@@ -11,103 +11,53 @@ use crate::r4lal_scratch::prove_scratch_outputs;
 
 const MAX_EXHAUSTIVE_FREE_BITS: usize = 12;
 
-fn xor_controls_and_target(g: RevGate) -> Option<([Option<usize>; 2], usize)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CanonGate {
+    Cnot(usize, usize),
+    Toffoli(usize, usize, usize),
+    Swap(usize, usize),
+    Fredkin(usize, usize, usize),
+}
+
+fn canon_self_inverse(g: RevGate) -> Option<CanonGate> {
     match g {
-        RevGate::Not { target } => Some(([None, None], target)),
-        RevGate::Cnot { control, target } => Some(([Some(control), None], target)),
+        RevGate::Cnot { control, target } => Some(CanonGate::Cnot(control, target)),
         RevGate::Toffoli {
             control1,
             control2,
             target,
-        } => Some(([Some(control1), Some(control2)], target)),
-        RevGate::Swap { .. } | RevGate::Fredkin { .. } | RevGate::OeoAbsorb { .. } => None,
+        } => Some(CanonGate::Toffoli(
+            control1.min(control2),
+            control1.max(control2),
+            target,
+        )),
+        RevGate::Swap { a, b } => Some(CanonGate::Swap(a.min(b), a.max(b))),
+        RevGate::Fredkin { control, a, b } => Some(CanonGate::Fredkin(control, a.min(b), a.max(b))),
+        RevGate::Not { .. } | RevGate::OeoAbsorb { .. } => None,
     }
 }
 
-fn gate_all_and_write_bits(g: RevGate) -> ([Option<usize>; 3], [Option<usize>; 2]) {
+fn top_live(stack: &mut Vec<usize>, next: &[Option<RevGate>]) -> Option<usize> {
+    while let Some(&idx) = stack.last() {
+        if next[idx].is_some() {
+            return Some(idx);
+        }
+        stack.pop();
+    }
+    None
+}
+
+fn gate_max_wire(g: RevGate) -> usize {
     match g {
-        RevGate::Not { target } | RevGate::OeoAbsorb { target } => {
-            ([Some(target), None, None], [Some(target), None])
-        }
-        RevGate::Swap { a, b } => ([Some(a), Some(b), None], [Some(a), Some(b)]),
-        RevGate::Cnot { control, target } => {
-            ([Some(control), Some(target), None], [Some(target), None])
-        }
+        RevGate::Not { target } | RevGate::OeoAbsorb { target } => target,
+        RevGate::Swap { a, b } => a.max(b),
+        RevGate::Cnot { control, target } => control.max(target),
         RevGate::Toffoli {
             control1,
             control2,
             target,
-        } => (
-            [Some(control1), Some(control2), Some(target)],
-            [Some(target), None],
-        ),
-        RevGate::Fredkin { control, a, b } => {
-            ([Some(control), Some(a), Some(b)], [Some(a), Some(b)])
-        }
-    }
-}
-
-fn gates_commute(a: RevGate, b: RevGate) -> bool {
-    if let (Some((ca, ta)), Some((cb, tb))) =
-        (xor_controls_and_target(a), xor_controls_and_target(b))
-    {
-        let a_writes_b_ctrl = cb.into_iter().flatten().any(|x| x == ta);
-        let b_writes_a_ctrl = ca.into_iter().flatten().any(|x| x == tb);
-        return !a_writes_b_ctrl && !b_writes_a_ctrl;
-    }
-    let (all_a, wr_a) = gate_all_and_write_bits(a);
-    let (all_b, wr_b) = gate_all_and_write_bits(b);
-    let a_hits_b = wr_a
-        .into_iter()
-        .flatten()
-        .any(|w| all_b.into_iter().flatten().any(|x| w == x));
-    let b_hits_a = wr_b
-        .into_iter()
-        .flatten()
-        .any(|w| all_a.into_iter().flatten().any(|x| w == x));
-    !a_hits_b && !b_hits_a
-}
-
-fn same_self_inverse(a: RevGate, b: RevGate) -> bool {
-    match (a, b) {
-        (RevGate::Swap { a: a1, b: b1 }, RevGate::Swap { a: a2, b: b2 }) => {
-            (a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)
-        }
-        (
-            RevGate::Cnot {
-                control: c1,
-                target: t1,
-            },
-            RevGate::Cnot {
-                control: c2,
-                target: t2,
-            },
-        ) => c1 == c2 && t1 == t2,
-        (
-            RevGate::Toffoli {
-                control1: a1,
-                control2: b1,
-                target: t1,
-            },
-            RevGate::Toffoli {
-                control1: a2,
-                control2: b2,
-                target: t2,
-            },
-        ) => t1 == t2 && ((a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)),
-        (
-            RevGate::Fredkin {
-                control: c1,
-                a: a1,
-                b: b1,
-            },
-            RevGate::Fredkin {
-                control: c2,
-                a: a2,
-                b: b2,
-            },
-        ) => c1 == c2 && ((a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)),
-        _ => false,
+        } => control1.max(control2).max(target),
+        RevGate::Fredkin { control, a, b } => control.max(a).max(b),
     }
 }
 
@@ -115,28 +65,112 @@ fn same_self_inverse(a: RevGate, b: RevGate) -> bool {
 pub(crate) fn compute_useful_logic_ops(gates: &[RevGate]) -> u64 {
     let logic = |g: &&RevGate| !matches!(g, RevGate::Not { .. });
     let mut cur: Vec<RevGate> = gates.iter().filter(logic).copied().collect();
+    if cur.is_empty() {
+        return 0;
+    }
+    let max_wire = cur.iter().map(|&g| gate_max_wire(g)).max().unwrap_or(0) + 1;
+    let mut writes: Vec<Vec<usize>> = vec![Vec::new(); max_wire];
+    let mut ctrl_or_nonxor: Vec<Vec<usize>> = vec![Vec::new(); max_wire];
+    let mut any: Vec<Vec<usize>> = vec![Vec::new(); max_wire];
+    let mut by_gate: HashMap<CanonGate, Vec<usize>> = HashMap::new();
     loop {
-        let mut next: Vec<RevGate> = Vec::with_capacity(cur.len());
+        for v in &mut writes {
+            v.clear();
+        }
+        for v in &mut ctrl_or_nonxor {
+            v.clear();
+        }
+        for v in &mut any {
+            v.clear();
+        }
+        by_gate.clear();
+        let mut next: Vec<Option<RevGate>> = Vec::with_capacity(cur.len());
         let mut changed = false;
         for g in cur {
-            let mut cancelled = None;
-            for idx in (0..next.len()).rev() {
-                if same_self_inverse(next[idx], g) {
-                    cancelled = Some(idx);
-                    break;
+            let blocker = match g {
+                RevGate::Cnot { control, target } => top_live(&mut writes[control], &next)
+                    .max(top_live(&mut ctrl_or_nonxor[target], &next)),
+                RevGate::Toffoli {
+                    control1,
+                    control2,
+                    target,
+                } => top_live(&mut writes[control1], &next)
+                    .max(top_live(&mut writes[control2], &next))
+                    .max(top_live(&mut ctrl_or_nonxor[target], &next)),
+                RevGate::Swap { a, b } => {
+                    top_live(&mut any[a], &next).max(top_live(&mut any[b], &next))
                 }
-                if !gates_commute(next[idx], g) {
-                    break;
+                RevGate::Fredkin { control, a, b } => top_live(&mut writes[control], &next)
+                    .max(top_live(&mut any[a], &next))
+                    .max(top_live(&mut any[b], &next)),
+                RevGate::Not { .. } | RevGate::OeoAbsorb { .. } => None,
+            };
+            let cancelled = canon_self_inverse(g).and_then(|key| {
+                let stack = by_gate.get_mut(&key)?;
+                let k = top_live(stack, &next)?;
+                if blocker.is_none_or(|b| k >= b) {
+                    stack.pop();
+                    Some(k)
+                } else {
+                    None
                 }
-            }
+            });
             if let Some(idx) = cancelled {
-                next.remove(idx);
+                next[idx] = None;
                 changed = true;
             } else {
-                next.push(g);
+                let idx = next.len();
+                next.push(Some(g));
+                if let Some(key) = canon_self_inverse(g) {
+                    by_gate.entry(key).or_default().push(idx);
+                }
+                match g {
+                    RevGate::Cnot { control, target } => {
+                        writes[target].push(idx);
+                        ctrl_or_nonxor[control].push(idx);
+                        any[control].push(idx);
+                        any[target].push(idx);
+                    }
+                    RevGate::Toffoli {
+                        control1,
+                        control2,
+                        target,
+                    } => {
+                        writes[target].push(idx);
+                        ctrl_or_nonxor[control1].push(idx);
+                        ctrl_or_nonxor[control2].push(idx);
+                        any[control1].push(idx);
+                        any[control2].push(idx);
+                        any[target].push(idx);
+                    }
+                    RevGate::Swap { a, b } => {
+                        writes[a].push(idx);
+                        writes[b].push(idx);
+                        ctrl_or_nonxor[a].push(idx);
+                        ctrl_or_nonxor[b].push(idx);
+                        any[a].push(idx);
+                        any[b].push(idx);
+                    }
+                    RevGate::Fredkin { control, a, b } => {
+                        writes[a].push(idx);
+                        writes[b].push(idx);
+                        ctrl_or_nonxor[control].push(idx);
+                        ctrl_or_nonxor[a].push(idx);
+                        ctrl_or_nonxor[b].push(idx);
+                        any[control].push(idx);
+                        any[a].push(idx);
+                        any[b].push(idx);
+                    }
+                    RevGate::OeoAbsorb { target } => {
+                        writes[target].push(idx);
+                        ctrl_or_nonxor[target].push(idx);
+                        any[target].push(idx);
+                    }
+                    RevGate::Not { .. } => {}
+                }
             }
         }
-        cur = next;
+        cur = next.into_iter().flatten().collect();
         if !changed {
             break;
         }

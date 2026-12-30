@@ -19,6 +19,11 @@ pub(crate) type BranchOffsets = (Vec<LayerOffset>, Vec<LayerOffset>);
 
 pub(crate) fn validate_silicon_model(model: &proto::Model) -> Result<(), ImportError> {
     let g = &model.graph;
+    if g.name.trim().is_empty() {
+        return Err(ImportError::Graph(
+            "ONNX graph name must be non-empty".into(),
+        ));
+    }
     let default_opset = model
         .opsets
         .iter()
@@ -56,6 +61,12 @@ pub(crate) fn validate_silicon_model(model: &proto::Model) -> Result<(), ImportE
                 .filter(|s| !s.is_empty())
                 .and_then(|s| elem_types.get(s.as_str()).copied())
         };
+        if node.op == "RMSNormalization" && default_opset < 23 {
+            return Err(ImportError::Graph(format!(
+                "RMSNormalization node '{}' requires ONNX opset >= 23, got opset {default_opset}",
+                node.name
+            )));
+        }
         if node.op == "Add" {
             let t0 = in_type(0);
             let t1 = in_type(1);
@@ -236,6 +247,11 @@ pub(crate) fn check_revnet_overflow(
         base_idx += blk.f.layers.len();
         let next_s1_lo = i64::from(s1_range.0) + i64::from(df_lo);
         let next_s1_hi = i64::from(s1_range.1) + i64::from(df_hi);
+        if next_s1_lo < i64::from(QMIN) || next_s1_hi > i64::from(QMAX) {
+            return refuse(format!(
+                "RevNet block {bi} stream s1 range [{next_s1_lo}, {next_s1_hi}] exceeds ONNX int8 [{QMIN}, {QMAX}] after residual addition; pass SiliconOverflow::ModularWrap / --modular-wrap to opt in to mod 2^{width} arithmetic"
+            ));
+        }
         let req_s1 = min_signed_width(next_s1_lo, next_s1_hi);
         if req_s1 > width {
             return refuse(format!(
@@ -249,6 +265,11 @@ pub(crate) fn check_revnet_overflow(
         base_idx += blk.g.layers.len();
         let next_s2_lo = i64::from(s2_range.0) + i64::from(dg_lo);
         let next_s2_hi = i64::from(s2_range.1) + i64::from(dg_hi);
+        if next_s2_lo < i64::from(QMIN) || next_s2_hi > i64::from(QMAX) {
+            return refuse(format!(
+                "RevNet block {bi} stream s2 range [{next_s2_lo}, {next_s2_hi}] exceeds ONNX int8 [{QMIN}, {QMAX}] after residual addition; pass SiliconOverflow::ModularWrap / --modular-wrap to opt in to mod 2^{width} arithmetic"
+            ));
+        }
         let req_s2 = min_signed_width(next_s2_lo, next_s2_hi);
         if req_s2 > width {
             return refuse(format!(

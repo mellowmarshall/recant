@@ -342,6 +342,7 @@ mod tests {
 
     fn dq_graph(attrs: Vec<Attr>) -> Graph {
         Graph {
+            name: "dq_graph".into(),
             nodes: vec![Node {
                 inputs: vec!["w_q".into(), "w_s".into(), "w_z".into()],
                 outputs: vec!["wd".into()],

@@ -55,6 +55,8 @@ pub struct Model {
 /// A `GraphProto`.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
+    /// `name` (2).
+    pub name: String,
     /// `node` (1), in file order.
     pub nodes: Vec<Node>,
     /// `initializer` (5).
@@ -204,6 +206,7 @@ fn graph(buf: &[u8]) -> Result<Graph, ImportError> {
                 }
                 g.nodes.push(node(b()?)?);
             }
+            2 => g.name = text(&f, G)?,
             5 => {
                 if g.initializers.len() >= MAX_INITIALIZERS {
                     let limit = MAX_INITIALIZERS;

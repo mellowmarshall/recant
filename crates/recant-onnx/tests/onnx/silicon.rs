@@ -330,7 +330,7 @@ fn rev_transformer_unit_scale_onnx(
         "split",
         &["x"],
         &["a0", "b0"],
-        vec![attr_i("axis", -1)],
+        vec![attr_i("axis", -1), attr_i("num_outputs", 2)],
     )];
     let mut op = |op: &str, ins: &[&str], dst: &str, attrs| {
         nodes.push(node(op, dst, ins, &[dst], attrs));
@@ -431,7 +431,7 @@ fn rev_transformer_unit_scale_onnx(
         vec![value_info("y", INT8, &[1, 1, 2 * 2])],
         init,
         nodes,
-        14,
+        23,
     )
 }
 
@@ -735,8 +735,8 @@ fn silicon_transformer_target_extracts_distinct_projections_and_ffn_while_auto_f
         (TransformerPart::K, [-x1, x0]),
         (TransformerPart::V, [x0, -x0 + x1]),
         (TransformerPart::Wo, [-x0 + x1, x0]),
-        (TransformerPart::FfnUp, [5 - 128, 5 - 128]),
-        (TransformerPart::FfnDown, [125, -133 + 256]),
+        (TransformerPart::FfnUp, [-120, -123]),
+        (TransformerPart::FfnDown, [125, -8]),
     ];
     let mut single_outputs = BTreeSet::new();
     for (part, want_pair) in expected {
@@ -750,16 +750,11 @@ fn silicon_transformer_target_extracts_distinct_projections_and_ffn_while_auto_f
         st.resize(prog.vars.len(), 0);
         let out = prog.eval_forward(&st).unwrap();
         let pair = [out[prog.output_vars.start], out[prog.output_vars.start + 1]];
-        if matches!(
-            part,
-            TransformerPart::Q | TransformerPart::K | TransformerPart::V | TransformerPart::Wo
-        ) {
-            let got_i8 = [
-                i32::from(pair[0] as u8 as i8),
-                i32::from(pair[1] as u8 as i8),
-            ];
-            assert_eq!(got_i8, want_pair, "{part:?}");
-        }
+        let got_i8 = [
+            i32::from(pair[0] as u8 as i8),
+            i32::from(pair[1] as u8 as i8),
+        ];
+        assert_eq!(got_i8, want_pair, "{part:?}");
         assert!(
             single_outputs.insert(pair),
             "duplicate output {pair:?} for {part:?}"
@@ -1022,4 +1017,98 @@ fn silicon_eval_and_emit_reject_malformed_chains_and_cap_bounds() {
     let z = prog.zero_indices()[0];
     dirty[z] = 1;
     assert!(prog.eval_forward(&dirty).is_err());
+}
+
+#[test]
+fn silicon_exact_revnet_rejects_int8_residual_overflow() {
+    let f_active = revnet_onnx(1, &[1], &[0], false);
+    let err_f = silicon::import(&f_active, SiliconOptions::new(9)).unwrap_err();
+    assert!(
+        err_f.to_string().contains("exceeds ONNX int8 [-128, 127]"),
+        "expected ONNX int8 residual refusal for s1, got: {err_f}"
+    );
+    assert!(
+        silicon::import(
+            &f_active,
+            SiliconOptions::new(9).with_overflow(SiliconOverflow::ModularWrap),
+        )
+        .is_ok()
+    );
+
+    let g_active = revnet_onnx(1, &[0], &[1], false);
+    let err_g = silicon::import(&g_active, SiliconOptions::new(9)).unwrap_err();
+    assert!(
+        err_g.to_string().contains("exceeds ONNX int8 [-128, 127]"),
+        "expected ONNX int8 residual refusal for s2, got: {err_g}"
+    );
+
+    let zero_block = revnet_onnx(1, &[0], &[0], false);
+    let exact = silicon::import(&zero_block, SiliconOptions::new(8)).unwrap();
+    assert_eq!(exact.overflow, SiliconOverflow::Exact);
+}
+
+#[test]
+fn silicon_validation_rejects_empty_graph_name_and_rmsnorm_opset14() {
+    let named = qlinear_matmul_onnx(2, 2, &[1, 0, 0, 1], 0.5, 1.0, 0.5);
+    let mut unnamed = named.clone();
+    let needle = b"recant_graph";
+    let pos = unnamed
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("fixture contains graph name");
+    unnamed[pos..pos + needle.len()].fill(b' ');
+    let name_err = silicon::import(
+        &unnamed,
+        SiliconOptions::new(8).with_overflow(SiliconOverflow::ModularWrap),
+    )
+    .unwrap_err();
+    assert!(
+        name_err
+            .to_string()
+            .contains("graph name must be non-empty"),
+        "expected empty graph name refusal, got: {name_err}"
+    );
+
+    let mut inits = Vec::new();
+    let mut nodes = Vec::new();
+    add_qparams(&mut inits, "a", 0.5, 0);
+    inits.push(tensor_f32("gamma", &[2], &[1.0, 1.0]));
+    nodes.push(node(
+        "DequantizeLinear",
+        "dq",
+        &["x", "a_s", "a_z"],
+        &["xf"],
+        vec![],
+    ));
+    nodes.push(node(
+        "RMSNormalization",
+        "rms",
+        &["xf", "gamma"],
+        &["yf"],
+        vec![attr_f("epsilon", 0.0)],
+    ));
+    nodes.push(node(
+        "QuantizeLinear",
+        "q",
+        &["yf", "a_s", "a_z"],
+        &["y"],
+        vec![],
+    ));
+    let rms_op14 = build_model_opset(
+        vec![value_info("x", INT8, &[1, 2])],
+        vec![value_info("y", INT8, &[1, 2])],
+        inits,
+        nodes,
+        14,
+    );
+    let rms_err = silicon::import(
+        &rms_op14,
+        SiliconOptions::new(8).with_overflow(SiliconOverflow::ModularWrap),
+    )
+    .unwrap_err();
+    assert!(
+        rms_err.to_string().contains("RMSNormalization")
+            && rms_err.to_string().contains("opset >= 23"),
+        "expected RMSNormalization opset refusal, got: {rms_err}"
+    );
 }

@@ -561,6 +561,7 @@ dependencies = [
  "recant-em3d",
  "recant-lab",
  "recant-netlist",
+ "serde",
  "serde_json",
  "tempfile",
 ]

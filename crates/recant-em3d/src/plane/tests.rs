@@ -288,3 +288,47 @@ fn dodd_deeds_thin_film_rollover_and_weak_screening_continuity() {
     assert!(dodd_deeds::loading(SINGLE.rings, SINGLE.currents, h, 35e-6, f, 250.0).is_err());
     assert!(dodd_deeds::loading(SINGLE.rings, SINGLE.currents, h, 35e-6, f, -150.0).is_err());
 }
+
+#[test]
+fn dodd_deeds_complex_quadrature_currents_and_convergence_guard() {
+    let ring_a = RING;
+    let ring_b = Loop {
+        radius: 1.1e-3,
+        z: 0.0,
+        wire: 37.5e-6,
+    };
+    let h = 250e-6;
+    let t = 35e-6;
+    let f = 10e6;
+    let a_only = dodd_deeds::loading(&[ring_a], &[UNIT], h, t, f, 25.0).unwrap();
+    let b_only = dodd_deeds::loading(&[ring_b], &[UNIT], h, t, f, 25.0).unwrap();
+    let imag_unit = Z { re: 0.0, im: 1.0 };
+    let quad_pair =
+        dodd_deeds::loading(&[ring_a, ring_b], &[UNIT, imag_unit], h, t, f, 25.0).unwrap();
+    let in_phase = dodd_deeds::loading(&[ring_a, ring_b], &[UNIT, UNIT], h, t, f, 25.0).unwrap();
+    relative(quad_pair.image_h, a_only.image_h + b_only.image_h, 1e-8);
+    relative(quad_pair.loss_ohm, a_only.loss_ohm + b_only.loss_ohm, 1e-8);
+    assert!(in_phase.image_h > quad_pair.image_h * 1.4);
+    assert!(in_phase.loss_ohm > quad_pair.loss_ohm * 1.4);
+
+    let wide = Loop {
+        radius: 12e-3,
+        z: 0.0,
+        wire: 35e-6,
+    };
+    let low_budget = dodd_deeds::loading_with_budget(&[wide], &[UNIT], 100e-6, t, f, 25.0, 12);
+    assert_eq!(
+        low_budget.err(),
+        Some("plane Dodd-Deeds quadrature did not converge")
+    );
+    let extreme = Loop {
+        radius: 0.05,
+        z: 0.0,
+        wire: 1e-7,
+    };
+    let unconverged = dodd_deeds::loading(&[extreme], &[UNIT], 5e-7, t, f, 25.0);
+    assert_eq!(
+        unconverged.err(),
+        Some("plane Dodd-Deeds quadrature did not converge")
+    );
+}

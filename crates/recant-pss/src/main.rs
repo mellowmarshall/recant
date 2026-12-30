@@ -45,10 +45,9 @@ recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
   1 MHz includes the six certified wound coils alongside keep-out and solid-copper windings.
   Uses the local lab.db when present. An explicit DIR must contain lab.db.
 
-recant-pss osc-screen [--spec FILE|-] [--freq-mhz F] [--family air|pcb|package]
-  [--plane keepout|solid] [--node gf180|gf22fdx] [--height-um H] [--thickness-um T]
-  [--gm-start-ms G] [--lab-root DIR]
-  Screen autonomous LC oscillator startup margin, loaded Q, frequency pull and
+recant-pss osc-screen (--spec FILE|- | --gm-start-ms G [--freq-mhz F] [--family air|pcb|package]
+  [--plane keepout|solid] [--node gf180|gf22fdx] [--height-um H] [--thickness-um T]) [--lab-root DIR]
+  Screen autonomous LC oscillator startup margin, loaded Q, linear small-signal LC pull and
   steady-state energy across TT, SS and FF corners. Fails closed if M_start < 1.5."
         );
         return std::process::ExitCode::SUCCESS;

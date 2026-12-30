@@ -1,21 +1,29 @@
 mod cli;
 mod physics;
+mod spec;
 #[cfg(test)]
 mod tests;
 
 use crate::{Result, search};
 pub(crate) use cli::cli;
-pub use physics::{calibrated_spec, calibrated_spec_from_grid, calibrated_spec_from_perf};
+pub use physics::{
+    FREQ_PULL_MODEL, calibrated_spec, calibrated_spec_from_grid, calibrated_spec_from_perf,
+};
 use physics::{evaluate_corner, non_negative, positive};
 use recant_em3d::Performance;
 use serde_json::{Value, json};
+pub use spec::{OscFamily, OscNode, OscPlane, parse_mhz_to_exact_hz, parse_spec_json};
 use std::{collections::BTreeMap, f64::consts::TAU, path::Path};
 
+#[doc = "Maximum exact integer frequency representable losslessly in IEEE-754 f64 (2^53 Hz)."]
+pub const MAX_EXACT_HZ: u64 = 1_u64 << 53;
 #[doc = "Minimum Barkhausen startup loop-gain margin required to pass fail-closed screening."]
 pub const MIN_STARTUP_MARGIN: f64 = 1.5;
 #[doc = "Startup loop-gain threshold below which marginal collapse risk is flagged."]
 pub const MARGINAL_STARTUP_WARNING: f64 = 2.0;
-#[doc = "Loaded tank quality threshold below which low-Q collapse risk is flagged."]
+#[doc = "Loaded tank quality threshold below which nonlinear low-Q pull risk is flagged."]
+pub const LOW_Q_PULL_SCOPE_WARNING: f64 = 5.0;
+#[doc = "Loaded tank quality threshold below which severe low-Q collapse risk is flagged."]
 pub const MIN_LOADED_Q_RISK: f64 = 2.0;
 #[doc = "Fractional frequency pull threshold above which detuning collapse risk is flagged."]
 pub const MAX_FREQ_PULL_RISK: f64 = 0.05;
@@ -65,8 +73,8 @@ pub struct TankInput {
     pub c_total_f: f64,
     #[doc = "Unloaded effective tank quality factor Q_eff at f_target."]
     pub q_eff: f64,
-    #[doc = "Target oscillation frequency f_target in hertz."]
-    pub f_target_hz: f64,
+    #[doc = "Canonical exact integer target oscillation frequency f_target_hz in hertz."]
+    pub f_target_hz: u64,
     #[doc = "Number of synchronized clock phases (1 to 16; 4 for four-phase resonant logic)."]
     pub phases: usize,
     #[doc = "Number of identical cores sharing the resonant tank array."]
@@ -86,6 +94,12 @@ impl TankInput {
         {
             return Err("invalid recant-em3d performance record".into());
         }
+        if perf.f_hz < 1.0 || perf.f_hz > MAX_EXACT_HZ as f64 || perf.f_hz.fract() != 0.0 {
+            return Err(format!(
+                "f_target_hz {} must be an exact positive integer Hz <= {MAX_EXACT_HZ}",
+                perf.f_hz
+            ));
+        }
         if perf.f_srf_hz <= 2.0 * perf.f_hz {
             return Err("tank SRF must exceed twice the target frequency".into());
         }
@@ -98,7 +112,7 @@ impl TankInput {
             l_eff_h,
             c_total_f,
             q_eff: perf.q_eff,
-            f_target_hz: perf.f_hz,
+            f_target_hz: perf.f_hz as u64,
             phases,
             n_cores,
         };
@@ -106,22 +120,24 @@ impl TankInput {
         Ok(tank)
     }
 
-    fn validate(&self) -> Result<()> {
-        if ![self.l_eff_h, self.c_total_f, self.q_eff, self.f_target_hz]
+    pub(super) fn validate(&self) -> Result<()> {
+        if ![self.l_eff_h, self.c_total_f, self.q_eff]
             .into_iter()
             .all(positive)
         {
-            return Err("tank L_eff, C_total, Q_eff and f_target must be positive finite".into());
+            return Err("tank L_eff, C_total and Q_eff must be positive finite".into());
+        }
+        if self.f_target_hz == 0 || self.f_target_hz > MAX_EXACT_HZ {
+            return Err(format!(
+                "tank f_target_hz {} outside exact integer Hz range 1..={MAX_EXACT_HZ}",
+                self.f_target_hz
+            ));
         }
         if !(1..=16).contains(&self.phases) {
             return Err("tank phase count must lie in 1..=16".into());
         }
         if self.n_cores == 0 {
             return Err("tank core count must be at least 1".into());
-        }
-        let hz_int = self.f_target_hz.round();
-        if !hz_int.is_finite() || hz_int < 1.0 || hz_int > u64::MAX as f64 {
-            return Err("target frequency cannot be represented as positive integer Hz".into());
         }
         Ok(())
     }
@@ -140,14 +156,14 @@ pub struct CornerLoad {
     pub c_core_f: f64,
     #[doc = "Peak-to-peak sinusoidal clock voltage swing V_swing in volts."]
     pub v_swing_v: f64,
-    #[doc = "Small-signal startup negative transconductance g_m_start in siemens."]
-    pub g_m_start_s: f64,
+    #[doc = "Explicit small-signal startup negative transconductance gm_start_s in siemens."]
+    pub gm_start_s: f64,
     #[doc = "Static corner supply leakage current I_leak_corner in amperes."]
     pub i_leak_a: f64,
 }
 
 impl CornerLoad {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         if !(-55..=175).contains(&self.temp_c) {
             return Err(format!(
                 "corner {} temperature {} C outside [-55, 175] C",
@@ -158,7 +174,7 @@ impl CornerLoad {
         if !non_negative(self.r_on_eff_ohm)
             || !non_negative(self.c_core_f)
             || !positive(self.v_swing_v)
-            || !positive(self.g_m_start_s)
+            || !positive(self.gm_start_s)
             || !non_negative(self.i_leak_a)
         {
             return Err(format!(
@@ -173,12 +189,16 @@ impl CornerLoad {
 #[derive(Clone, Debug, PartialEq)]
 #[doc = "Complete autonomous LC oscillator screening specification across TT, SS and FF."]
 pub struct OscScreenSpec {
-    #[doc = "Technology node identifier (for example gf180, gf22fdx or custom)."]
-    pub node: String,
-    #[doc = "Optional EM3D coil family label."]
-    pub family: Option<String>,
-    #[doc = "Optional magnetic reference plane label."]
-    pub plane: Option<String>,
+    #[doc = "Validated normalized semiconductor node identifier."]
+    pub node: OscNode,
+    #[doc = "Optional validated EM3D coil family label."]
+    pub family: Option<OscFamily>,
+    #[doc = "Optional validated magnetic reference plane label."]
+    pub plane: Option<OscPlane>,
+    #[doc = "Provenance of the supplied startup transconductance gm_start_s."]
+    pub gm_source: String,
+    #[doc = "Provenance of the corner electrical load parameters."]
+    pub load_provenance: String,
     #[doc = "Resonant tank specification."]
     pub tank: TankInput,
     #[doc = "Corner load definitions covering TT, SS and FF."]
@@ -192,11 +212,13 @@ pub struct CornerResult {
     pub corner: CornerKind,
     #[doc = "Corner temperature in degrees Celsius."]
     pub temp_c: i32,
-    #[doc = "Self-consistent harmonic-balance oscillation frequency in hertz."]
+    #[doc = "Self-consistent small-signal LC oscillation frequency in hertz."]
     pub f_osc_hz: f64,
-    #[doc = "Fractional frequency pull (f_osc - f_target) / f_target."]
+    #[doc = "Fractional linear small-signal frequency pull (f_osc - f_target) / f_target."]
     pub freq_pull: f64,
-    #[doc = "Frequency pull in parts per million."]
+    #[doc = "Linear small-signal frequency pull in percent."]
+    pub freq_pull_pct: f64,
+    #[doc = "Linear small-signal frequency pull in parts per million."]
     pub freq_pull_ppm: f64,
     #[doc = "Effective parallel tank capacitance at f_osc in farads."]
     pub c_eff_f: f64,
@@ -206,12 +228,16 @@ pub struct CornerResult {
     pub r_p_eff_ohm: f64,
     #[doc = "Exact loaded tank quality factor Q_loaded."]
     pub q_loaded: f64,
-    #[doc = "Critical startup transconductance g_m_crit = 1 / R_p_eff in siemens."]
-    pub g_m_crit_s: f64,
-    #[doc = "Barkhausen startup loop-gain margin M_start = g_m_start * R_p_eff."]
+    #[doc = "Supplied startup transconductance gm_start_s in siemens."]
+    pub gm_start_s: f64,
+    #[doc = "Critical startup transconductance gm_crit_s = 1 / R_p_eff in siemens."]
+    pub gm_crit_s: f64,
+    #[doc = "Barkhausen startup loop-gain margin M_start = gm_start_s * R_p_eff."]
     pub m_start: f64,
     #[doc = "Whether M_start meets the fail-closed 1.5 minimum."]
     pub startup_ok: bool,
+    #[doc = "True when Q_loaded < 5.0 (nonlinear large-signal harmonic pull unmodeled)."]
+    pub low_q_collapse_risk: bool,
     #[doc = "Harmonic-balance normalized steady-state amplitude factor sqrt(max(0, 1 - 1/M_start))."]
     pub hb_amplitude_ratio: f64,
     #[doc = "Dimensionless harmonic-balance reactive balance residual."]
@@ -233,13 +259,17 @@ pub struct CornerResult {
 #[derive(Clone, Debug, PartialEq)]
 #[doc = "Deterministic autonomous oscillator screening report across TT, SS and FF."]
 pub struct OscScreenReport {
-    #[doc = "Technology node identifier."]
-    pub node: String,
-    #[doc = "Optional EM3D coil family label."]
-    pub family: Option<String>,
-    #[doc = "Optional magnetic reference plane label."]
-    pub plane: Option<String>,
-    #[doc = "Exact integer target frequency in hertz used for retry screening."]
+    #[doc = "Normalized technology node identifier."]
+    pub node: OscNode,
+    #[doc = "Optional validated EM3D coil family label."]
+    pub family: Option<OscFamily>,
+    #[doc = "Optional validated magnetic reference plane label."]
+    pub plane: Option<OscPlane>,
+    #[doc = "Provenance of the supplied startup transconductance gm_start_s."]
+    pub gm_source: String,
+    #[doc = "Provenance of the corner electrical load parameters."]
+    pub load_provenance: String,
+    #[doc = "Canonical exact integer target frequency in hertz."]
     pub f_target_hz: u64,
     #[doc = "Evaluated resonant tank specification."]
     pub tank: TankInput,
@@ -251,12 +281,14 @@ pub struct OscScreenReport {
     pub worst_startup_corner: CornerKind,
     #[doc = "Corner with the highest total energy per core per cycle."]
     pub worst_energy_corner: CornerKind,
-    #[doc = "Maximum absolute fractional frequency pull across corners."]
+    #[doc = "Maximum absolute fractional linear frequency pull across corners."]
     pub max_abs_freq_pull: f64,
     #[doc = "Fractional oscillation frequency spread (f_max - f_min) / f_target across corners."]
     pub corner_freq_spread: f64,
     #[doc = "True when all corners satisfy M_start >= 1.5."]
     pub startup_passed: bool,
+    #[doc = "True when any corner has Q_loaded < 5.0."]
+    pub low_q_collapse_risk: bool,
     #[doc = "True when any corner or cross-corner metric triggers collapse risk."]
     pub corner_collapse_risk: bool,
     #[doc = "Deterministic summary of all triggered collapse risk flags."]
@@ -265,8 +297,8 @@ pub struct OscScreenReport {
 
 #[doc = "Evaluate analytical and harmonic-balance oscillator margins across TT, SS and FF."]
 pub fn analyze(spec: &OscScreenSpec) -> Result<OscScreenReport> {
-    if spec.node.trim().is_empty() {
-        return Err("oscillator node label must not be empty".into());
+    if spec.gm_source.trim().is_empty() {
+        return Err("gm_source label must not be empty".into());
     }
     spec.tank.validate()?;
     let mut ordered = BTreeMap::new();
@@ -310,7 +342,7 @@ pub fn analyze(spec: &OscScreenSpec) -> Result<OscScreenReport> {
         .iter()
         .map(|c| c.freq_pull.abs())
         .fold(0.0_f64, f64::max);
-    let corner_freq_spread = (f_max - f_min) / spec.tank.f_target_hz;
+    let corner_freq_spread = (f_max - f_min) / spec.tank.f_target_hz as f64;
     let mut collapse_reasons: Vec<String> = corners
         .iter()
         .flat_map(|c| c.risk_reasons.iter().cloned())
@@ -329,12 +361,15 @@ pub fn analyze(spec: &OscScreenSpec) -> Result<OscScreenReport> {
         ));
     }
     let startup_passed = corners.iter().all(|c| c.startup_ok);
+    let low_q_collapse_risk = corners.iter().any(|c| c.low_q_collapse_risk);
     let corner_collapse_risk = !startup_passed || !collapse_reasons.is_empty();
     Ok(OscScreenReport {
-        node: spec.node.clone(),
-        family: spec.family.clone(),
-        plane: spec.plane.clone(),
-        f_target_hz: spec.tank.f_target_hz.round() as u64,
+        node: spec.node,
+        family: spec.family,
+        plane: spec.plane,
+        gm_source: spec.gm_source.clone(),
+        load_provenance: spec.load_provenance.clone(),
+        f_target_hz: spec.tank.f_target_hz,
         tank: spec.tank,
         corners,
         min_startup_margin,
@@ -343,29 +378,37 @@ pub fn analyze(spec: &OscScreenSpec) -> Result<OscScreenReport> {
         max_abs_freq_pull,
         corner_freq_spread,
         startup_passed,
+        low_q_collapse_risk,
         corner_collapse_risk,
         collapse_reasons,
     })
 }
 
-fn screen_params(spec: &OscScreenSpec, f_hz_int: u64, load: &CornerLoad) -> Value {
+fn screen_params(spec: &OscScreenSpec, load: &CornerLoad) -> Value {
     let mut params = json!({
         "mode": "osc_screen",
-        "pdk": spec.node,
-        "node": spec.node,
-        "f_hz": f_hz_int,
-        "f_clk_hz": f_hz_int,
+        "pdk": spec.node.as_str(),
+        "node": spec.node.as_str(),
+        "f_target_hz": spec.tank.f_target_hz,
+        "f_hz": spec.tank.f_target_hz,
+        "f_clk_hz": spec.tank.f_target_hz,
         "corner": load.corner.as_str(),
         "temp_c": load.temp_c,
+        "gm_start_s": load.gm_start_s,
+        "q_eff": spec.tank.q_eff,
+        "l_eff_nh": spec.tank.l_eff_h * 1e9,
+        "c_total_pf": spec.tank.c_total_f * 1e12,
+        "r_on_ohm": load.r_on_eff_ohm,
         "v_swing_v": load.v_swing_v,
         "phases": spec.tank.phases,
         "n_cores": spec.tank.n_cores,
     });
-    if let Some(family) = &spec.family {
-        params["family"] = json!(family);
+    if let Some(family) = spec.family {
+        params["coil_family"] = json!(family.as_str());
+        params["family"] = json!(family.as_str());
     }
-    if let Some(plane) = &spec.plane {
-        params["plane"] = json!(plane);
+    if let Some(plane) = spec.plane {
+        params["plane"] = json!(plane.as_str());
     }
     params
 }
@@ -380,7 +423,6 @@ pub fn screen(
     for load in &spec.corners {
         load.validate()?;
     }
-    let f_hz_int = spec.tank.f_target_hz.round() as u64;
     let db = lab_root.map(|path| path.join("lab.db"));
     let lab = search::retry_screen(db.as_deref(), workspace)?;
     if let Some(lab) = &lab {
@@ -389,15 +431,15 @@ pub fn screen(
             ordered.insert(load.corner, load);
         }
         for (_, load) in ordered {
-            let params = screen_params(spec, f_hz_int, &load);
+            let params = screen_params(spec, &load);
             if lab
                 .blocked(&params)
                 .map_err(|e| format!("lab screening failed: {e:#}"))?
             {
                 return Err(format!(
                     "lab screening blocked osc-screen {} {} Hz corner {}",
-                    spec.node,
-                    f_hz_int,
+                    spec.node.as_str(),
+                    spec.tank.f_target_hz,
                     load.corner.as_str()
                 ));
             }

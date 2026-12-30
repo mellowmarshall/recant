@@ -19,7 +19,7 @@ mod thermal_validation;
 pub use coil_fem::{Winding, WoundResult, solve_winding};
 pub use coil_opt::{
     Family, Geometry, Performance, Search, evaluate, evaluate_with_plane,
-    evaluate_with_plane_model, optimize,
+    evaluate_with_plane_model, optimize, optimize_family,
 };
 pub use interface_b::{export, sweep, validate};
 pub use peec::{Loop, inductance, skin_depth};

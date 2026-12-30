@@ -1,9 +1,9 @@
 use super::{
-    CornerKind, CornerLoad, CornerResult, OscScreenReport, OscScreenSpec, TankInput,
-    calibrated_spec, screen,
+    CornerResult, FREQ_PULL_MODEL, OscFamily, OscNode, OscPlane, OscScreenReport, OscScreenSpec,
+    calibrated_spec, parse_mhz_to_exact_hz, parse_spec_json, screen,
 };
 use crate::Result;
-use recant_em3d::{Family, ReferencePlane};
+use recant_em3d::ReferencePlane;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -11,12 +11,15 @@ use std::{
     path::PathBuf,
 };
 
+const MAX_SPEC_BYTES: u64 = 1_048_576;
+
 const USAGE: &str =
-    "recant-pss osc-screen [--spec FILE|-] [--freq-mhz F] [--family air|pcb|package]
-  [--plane keepout|solid] [--node gf180|gf22fdx] [--height-um H] [--thickness-um T]
-  [--gm-start-ms G] [--lab-root DIR]
-  Screen autonomous LC oscillator startup margin, loaded Q, frequency pull and
+    "recant-pss osc-screen (--spec FILE|- | --gm-start-ms G [--freq-mhz F] [--family air|pcb|package]
+  [--plane keepout|solid] [--node gf180|gf22fdx] [--height-um H] [--thickness-um T]) [--lab-root DIR]
+  Screen autonomous LC oscillator startup margin, loaded Q, linear small-signal LC pull and
   steady-state energy across TT, SS and FF corners. Fails closed if M_start < 1.5.
+  Requires explicit --gm-start-ms in calibrated mode and explicit gm_start_s in --spec JSON.
+  --height-um and --thickness-um require --plane solid.
   Uses the local lab.db when present. An explicit DIR must contain lab.db.";
 
 impl CornerResult {
@@ -26,14 +29,17 @@ impl CornerResult {
             "temp_c": self.temp_c,
             "f_osc_hz": self.f_osc_hz,
             "freq_pull": self.freq_pull,
+            "freq_pull_pct": self.freq_pull_pct,
             "freq_pull_ppm": self.freq_pull_ppm,
             "c_eff_f": self.c_eff_f,
             "r_p_tank_ohm": self.r_p_tank_ohm,
             "r_p_eff_ohm": self.r_p_eff_ohm,
             "q_loaded": self.q_loaded,
-            "g_m_crit_s": self.g_m_crit_s,
+            "gm_start_s": self.gm_start_s,
+            "gm_crit_s": self.gm_crit_s,
             "m_start": self.m_start,
             "startup_ok": self.startup_ok,
+            "low_q_collapse_risk": self.low_q_collapse_risk,
             "hb_amplitude_ratio": self.hb_amplitude_ratio,
             "hb_residual": self.hb_residual,
             "e_core_ohmic_fj": self.e_core_ohmic_fj,
@@ -49,11 +55,16 @@ impl CornerResult {
 impl OscScreenReport {
     #[doc = "Return deterministic JSON for this oscillator margin screening report."]
     pub fn json(&self) -> Value {
+        let gm_start_tt_s = self.corners.first().map(|c| c.gm_start_s);
         json!({
             "schema_version": "recant.osc_screen.v1",
-            "node": self.node,
-            "family": self.family,
-            "plane": self.plane,
+            "node": self.node.as_str(),
+            "family": self.family.map(OscFamily::as_str),
+            "plane": self.plane.map(OscPlane::as_str),
+            "gm_start_s": gm_start_tt_s,
+            "gm_source": self.gm_source,
+            "load_provenance": self.load_provenance,
+            "freq_pull_model": FREQ_PULL_MODEL,
             "f_target_hz": self.f_target_hz,
             "tank": {
                 "l_eff_h": self.tank.l_eff_h,
@@ -69,6 +80,7 @@ impl OscScreenReport {
             "max_abs_freq_pull": self.max_abs_freq_pull,
             "corner_freq_spread": self.corner_freq_spread,
             "startup_passed": self.startup_passed,
+            "low_q_collapse_risk": self.low_q_collapse_risk,
             "corner_collapse_risk": self.corner_collapse_risk,
             "collapse_reasons": self.collapse_reasons,
             "corners": self.corners.iter().map(CornerResult::json).collect::<Vec<_>>()
@@ -76,83 +88,27 @@ impl OscScreenReport {
     }
 }
 
-fn req_f64(v: &Value, key: &str) -> Result<f64> {
-    v.get(key)
-        .and_then(Value::as_f64)
-        .ok_or_else(|| format!("missing or invalid numeric field {key}"))
-}
-
-fn req_i32(v: &Value, key: &str) -> Result<i32> {
-    let n = v
-        .get(key)
-        .and_then(Value::as_i64)
-        .ok_or_else(|| format!("missing or invalid integer field {key}"))?;
-    i32::try_from(n).map_err(|_| format!("integer field {key} out of range"))
-}
-
-fn parse_spec_json(raw: &str) -> Result<OscScreenSpec> {
-    let v: Value = serde_json::from_str(raw).map_err(|e| format!("invalid spec JSON: {e}"))?;
-    let tank_v = v.get("tank").ok_or("missing tank object")?;
-    let tank = TankInput {
-        l_eff_h: req_f64(tank_v, "l_eff_h")?,
-        c_total_f: req_f64(tank_v, "c_total_f")?,
-        q_eff: req_f64(tank_v, "q_eff")?,
-        f_target_hz: req_f64(tank_v, "f_target_hz")?,
-        phases: tank_v
-            .get("phases")
-            .and_then(Value::as_u64)
-            .map(|n| usize::try_from(n).map_err(|_| "invalid phases"))
-            .transpose()?
-            .unwrap_or(4),
-        n_cores: tank_v.get("n_cores").and_then(Value::as_u64).unwrap_or(1),
-    };
-    let arr = v
-        .get("corners")
-        .and_then(Value::as_array)
-        .ok_or("missing corners array")?;
-    if arr.len() != 3 {
-        return Err("corners array must contain exactly 3 entries (TT, SS, FF)".into());
-    }
-    let mut parsed = Vec::with_capacity(3);
-    for item in arr {
-        let name = item
-            .get("corner")
-            .and_then(Value::as_str)
-            .ok_or("missing corner name")?;
-        parsed.push(CornerLoad {
-            corner: CornerKind::parse(name)?,
-            temp_c: req_i32(item, "temp_c")?,
-            r_on_eff_ohm: req_f64(item, "r_on_eff_ohm")?,
-            c_core_f: req_f64(item, "c_core_f")?,
-            v_swing_v: req_f64(item, "v_swing_v")?,
-            g_m_start_s: req_f64(item, "g_m_start_s")?,
-            i_leak_a: req_f64(item, "i_leak_a")?,
-        });
-    }
-    let corners: [CornerLoad; 3] = parsed
-        .try_into()
-        .map_err(|_| "expected exactly 3 corners")?;
-    Ok(OscScreenSpec {
-        node: v
-            .get("node")
-            .and_then(Value::as_str)
-            .unwrap_or("custom")
-            .to_owned(),
-        family: v.get("family").and_then(Value::as_str).map(str::to_owned),
-        plane: v.get("plane").and_then(Value::as_str).map(str::to_owned),
-        tank,
-        corners,
-    })
-}
-
 fn read_spec(path: &str) -> Result<OscScreenSpec> {
     let text = if path == "-" {
         let mut buf = String::new();
         io::stdin()
+            .take(MAX_SPEC_BYTES + 1)
             .read_to_string(&mut buf)
             .map_err(|e| format!("failed to read stdin spec: {e}"))?;
+        if buf.len() as u64 > MAX_SPEC_BYTES {
+            return Err("stdin spec exceeds 1 MiB limit".into());
+        }
         buf
     } else {
+        let meta = fs::metadata(path).map_err(|e| format!("failed to stat {path}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!(
+                "spec path {path} must be a regular file (refusing FIFO, directory or special file)"
+            ));
+        }
+        if meta.len() > MAX_SPEC_BYTES {
+            return Err(format!("spec file {path} exceeds 1 MiB limit"));
+        }
         fs::read_to_string(path).map_err(|e| format!("failed to read {path}: {e}"))?
     };
     parse_spec_json(&text)
@@ -160,13 +116,13 @@ fn read_spec(path: &str) -> Result<OscScreenSpec> {
 
 pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     let mut spec_path = None;
-    let mut mhz = None;
+    let mut freq_mhz_raw = None;
     let mut family = None;
     let mut plane_kind = None;
-    let mut node = None;
-    let mut height_um = None;
-    let mut thickness_um = None;
-    let mut gm_start_ms = None;
+    let mut node_raw = None;
+    let mut height_um_raw = None;
+    let mut thickness_um_raw = None;
+    let mut gm_start_ms_raw = None;
     let mut lab = None;
     while let Some(key) = args.next() {
         match key.as_str() {
@@ -179,34 +135,17 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
                     .ok_or_else(|| format!("missing value for {key}"))?;
                 match key.as_str() {
                     "--spec" if spec_path.is_none() => spec_path = Some(value),
-                    "--freq-mhz" if mhz.is_none() => {
-                        mhz = Some(value.parse::<f64>().map_err(|_| "invalid frequency")?);
-                    }
-                    "--family" if family.is_none() => {
-                        family = Some(match value.to_ascii_lowercase().as_str() {
-                            "air" => Family::Air,
-                            "pcb" => Family::Pcb,
-                            "package" => Family::Package,
-                            _ => return Err("expected air, pcb or package".into()),
-                        });
-                    }
+                    "--freq-mhz" if freq_mhz_raw.is_none() => freq_mhz_raw = Some(value),
+                    "--family" if family.is_none() => family = Some(OscFamily::parse(&value)?),
                     "--plane" if plane_kind.is_none() => {
-                        plane_kind = Some(match value.to_ascii_lowercase().as_str() {
-                            "keepout" => false,
-                            "solid" => true,
-                            _ => return Err("expected keepout or solid".into()),
-                        });
+                        plane_kind = Some(OscPlane::parse(&value)?)
                     }
-                    "--node" if node.is_none() => node = Some(value),
-                    "--height-um" if height_um.is_none() => {
-                        height_um = Some(value.parse::<f64>().map_err(|_| "invalid height")?);
+                    "--node" if node_raw.is_none() => node_raw = Some(value),
+                    "--height-um" if height_um_raw.is_none() => height_um_raw = Some(value),
+                    "--thickness-um" if thickness_um_raw.is_none() => {
+                        thickness_um_raw = Some(value);
                     }
-                    "--thickness-um" if thickness_um.is_none() => {
-                        thickness_um = Some(value.parse::<f64>().map_err(|_| "invalid thickness")?);
-                    }
-                    "--gm-start-ms" if gm_start_ms.is_none() => {
-                        gm_start_ms = Some(value.parse::<f64>().map_err(|_| "invalid gm_start")?);
-                    }
+                    "--gm-start-ms" if gm_start_ms_raw.is_none() => gm_start_ms_raw = Some(value),
                     "--lab-root" if lab.is_none() => lab = Some(PathBuf::from(value)),
                     _ => return Err(format!("unknown or repeated option {key}")),
                 }
@@ -215,40 +154,70 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
         }
     }
     let spec = if let Some(path) = spec_path {
-        if mhz.is_some()
+        if freq_mhz_raw.is_some()
             || family.is_some()
             || plane_kind.is_some()
-            || node.is_some()
-            || height_um.is_some()
-            || thickness_um.is_some()
-            || gm_start_ms.is_some()
+            || node_raw.is_some()
+            || height_um_raw.is_some()
+            || thickness_um_raw.is_some()
+            || gm_start_ms_raw.is_some()
         {
             return Err("cannot combine --spec with calibrated coil options".into());
         }
         read_spec(&path)?
     } else {
-        let f_mhz = mhz.unwrap_or(10.0);
-        if !f_mhz.is_finite() || f_mhz <= 0.0 {
-            return Err("invalid frequency".into());
+        let gm_raw = gm_start_ms_raw
+            .ok_or("missing required --gm-start-ms <mS> for calibrated osc-screen mode")?;
+        let gm_ms: f64 = gm_raw.parse().map_err(|_| "invalid --gm-start-ms value")?;
+        if !gm_ms.is_finite() || gm_ms <= 0.0 {
+            return Err("--gm-start-ms must be positive finite".into());
         }
-        let f_hz = (f_mhz * 1e6).round();
-        let fam = family.unwrap_or(Family::Package);
-        let solid = plane_kind.unwrap_or(false);
-        let plane = if solid {
-            let default_h = if fam == Family::Package {
-                250.0
-            } else {
-                1600.0
-            };
-            ReferencePlane::SolidCopper {
-                height_m: height_um.unwrap_or(default_h) * 1e-6,
-                thickness_m: thickness_um.unwrap_or(35.0) * 1e-6,
-            }
-        } else {
-            ReferencePlane::KeepOut
+        let f_hz = match freq_mhz_raw.as_deref() {
+            Some(raw) => parse_mhz_to_exact_hz(raw)?,
+            None => 10_000_000,
         };
-        let gm_s = gm_start_ms.map(|v| v * 1e-3);
-        calibrated_spec(node.as_deref().unwrap_or("gf180"), f_hz, fam, plane, gm_s)?
+        let fam = family.unwrap_or(OscFamily::Package);
+        let plane_mode = plane_kind.unwrap_or(OscPlane::KeepOut);
+        if plane_mode != OscPlane::Solid && (height_um_raw.is_some() || thickness_um_raw.is_some())
+        {
+            return Err("--height-um and --thickness-um require --plane solid".into());
+        }
+        let plane = match plane_mode {
+            OscPlane::KeepOut => ReferencePlane::KeepOut,
+            OscPlane::Solid => {
+                let default_h = if fam == OscFamily::Package {
+                    250.0
+                } else {
+                    1600.0
+                };
+                let h_um = match height_um_raw {
+                    Some(raw) => raw
+                        .parse::<f64>()
+                        .map_err(|_| "invalid --height-um value")?,
+                    None => default_h,
+                };
+                let t_um = match thickness_um_raw {
+                    Some(raw) => raw
+                        .parse::<f64>()
+                        .map_err(|_| "invalid --thickness-um value")?,
+                    None => 35.0,
+                };
+                if !h_um.is_finite() || h_um <= 0.0 || !t_um.is_finite() || t_um <= 0.0 {
+                    return Err("--height-um and --thickness-um must be positive finite".into());
+                }
+                ReferencePlane::SolidCopper {
+                    height_m: h_um * 1e-6,
+                    thickness_m: t_um * 1e-6,
+                }
+            }
+        };
+        let node = match node_raw.as_deref() {
+            Some(raw) => OscNode::parse(raw)?,
+            None => OscNode::Gf180,
+        };
+        let mut built = calibrated_spec(node, f_hz, fam, plane, gm_ms * 1e-3)?;
+        built.gm_source = "explicit_cli_gm_start_ms".into();
+        built
     };
     let workspace = env::current_dir().map_err(|e| e.to_string())?;
     Ok(screen(&spec, &workspace, lab.as_deref())?

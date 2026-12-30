@@ -247,7 +247,14 @@ impl Integrand<'_> {
     }
 }
 
-fn build_edges(a_min: f64, a_max: f64, height_m: f64, thickness_m: f64, s: f64) -> Vec<f64> {
+fn build_edges(
+    a_min: f64,
+    a_max: f64,
+    height_m: f64,
+    thickness_m: f64,
+    s: f64,
+    max_panels: usize,
+) -> Vec<f64> {
     let mut pts = vec![0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 14.0, U_MAX];
     for scale in [
         height_m / a_max,
@@ -276,7 +283,7 @@ fn build_edges(a_min: f64, a_max: f64, height_m: f64, thickness_m: f64, s: f64) 
     edges.push(dedup[0]);
     for b in dedup.into_iter().skip(1) {
         let a = *edges.last().unwrap();
-        let remaining_budget = (MAX_PANELS / 2).saturating_sub(edges.len());
+        let remaining_budget = (max_panels / 2).saturating_sub(edges.len());
         if a < U_OSC_CAP && b - a > max_w && remaining_budget > 1 {
             let wanted = ((b - a) / max_w).ceil() as usize;
             let n_sub = wanted.clamp(2, MAX_INIT_SUB.min(remaining_budget));
@@ -297,6 +304,18 @@ pub(crate) fn loading(
     thickness_m: f64,
     f: f64,
     temp: f64,
+) -> Result<Loading> {
+    loading_with_budget(rings, currents, height_m, thickness_m, f, temp, MAX_PANELS)
+}
+
+pub(crate) fn loading_with_budget(
+    rings: &[Loop],
+    currents: &[Z],
+    height_m: f64,
+    thickness_m: f64,
+    f: f64,
+    temp: f64,
+    max_panels: usize,
 ) -> Result<Loading> {
     if rings.is_empty()
         || rings.len() != currents.len()
@@ -338,7 +357,7 @@ pub(crate) fn loading(
         s,
         prefactor: MU0 * PI / height_m,
     };
-    let edges = build_edges(a_min, a_max, height_m, thickness_m, s);
+    let edges = build_edges(a_min, a_max, height_m, thickness_m, s, max_panels);
     let mut raw = Vec::with_capacity(edges.len().saturating_sub(1));
     let mut re_sum = 0.0;
     let mut im_sum = 0.0;
@@ -356,7 +375,7 @@ pub(crate) fn loading(
     }
     let re_scale = re_sum;
     let im_scale = im_sum;
-    let mut heap = BinaryHeap::with_capacity(raw.len().min(MAX_PANELS));
+    let mut heap = BinaryHeap::with_capacity(raw.len().min(max_panels));
     let mut re_err_sum = 0.0;
     let mut im_err_sum = 0.0;
     let mut next_id = 0usize;
@@ -375,7 +394,7 @@ pub(crate) fn loading(
         });
         next_id += 1;
     }
-    while heap.len() < MAX_PANELS {
+    while heap.len() < max_panels {
         if re_err_sum <= TARGET_REL_TOL * re_sum && im_err_sum <= TARGET_REL_TOL * im_sum {
             re_sum = heap.iter().map(|p| p.re).sum();
             im_sum = heap.iter().map(|p| p.im).sum();

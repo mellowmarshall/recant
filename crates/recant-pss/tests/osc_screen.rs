@@ -39,9 +39,9 @@ fn run_spec(root: &Path, args: &[&str], body: &Value, expect_ok: bool) -> (Optio
     }
 }
 
-fn valid_spec(f_hz: f64, gm_start: f64) -> Value {
+fn valid_spec(f_hz: u64, gm_start_s: f64) -> Value {
     let l = 153.606e-9;
-    let c = 1.0 / ((std::f64::consts::TAU * f_hz).powi(2) * l);
+    let c = 1.0 / ((std::f64::consts::TAU * f_hz as f64).powi(2) * l);
     let c_core = 0.25 * c;
     json!({
         "node": "gf180",
@@ -62,26 +62,26 @@ fn valid_spec(f_hz: f64, gm_start: f64) -> Value {
                 "r_on_eff_ohm": 0.25,
                 "c_core_f": c_core,
                 "v_swing_v": 1.9,
-                "g_m_start_s": gm_start,
-                "i_leak_a": 2.2e-6
+                "gm_start_s": gm_start_s,
+                "i_leak_a": 8.7e-6
             },
             {
                 "corner": "SS",
                 "temp_c": -40,
                 "r_on_eff_ohm": 0.34,
-                "c_core_f": c_core * 1.04,
+                "c_core_f": c_core * 0.97,
                 "v_swing_v": 1.9,
-                "g_m_start_s": gm_start * 0.78,
-                "i_leak_a": 0.55e-6
+                "gm_start_s": gm_start_s * 0.78,
+                "i_leak_a": 4.1e-6
             },
             {
                 "corner": "FF",
                 "temp_c": 125,
                 "r_on_eff_ohm": 0.19,
-                "c_core_f": c_core * 0.96,
+                "c_core_f": c_core * 1.04,
                 "v_swing_v": 1.9,
-                "g_m_start_s": gm_start * 1.18,
-                "i_leak_a": 1.4e-4
+                "gm_start_s": gm_start_s * 1.18,
+                "i_leak_a": 9.21e-5
             }
         ]
     })
@@ -94,16 +94,33 @@ fn osc_screen_cli_help_spec_and_fail_closed_startup_margin() {
     let help = cli(root).arg("--help").output().unwrap();
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
-    assert!(text.contains("recant-pss osc-screen") && text.contains("M_start < 1.5"));
+    assert!(
+        text.contains("recant-pss osc-screen")
+            && text.contains("M_start < 1.5")
+            && text.contains("--gm-start-ms")
+    );
 
-    let (ok_val, _) = run_spec(root, &["--spec", "-"], &valid_spec(10e6, 0.08), true);
+    let (ok_val, _) = run_spec(root, &["--spec", "-"], &valid_spec(10_000_000, 0.08), true);
     let rep = ok_val.unwrap();
     assert_eq!(rep["schema_version"], "recant.osc_screen.v1");
     assert_eq!(rep["f_target_hz"], 10_000_000);
+    assert_eq!(rep["gm_start_s"], 0.08);
+    assert_eq!(rep["gm_source"], "explicit_spec");
+    assert!(
+        rep["freq_pull_model"]
+            .as_str()
+            .unwrap()
+            .contains("linear_small_signal")
+    );
     assert_eq!(rep["startup_passed"], true);
     assert_eq!(rep["corners"].as_array().unwrap().len(), 3);
 
-    let (_, err) = run_spec(root, &["--spec", "-"], &valid_spec(10e6, 0.002), false);
+    let (_, err) = run_spec(
+        root,
+        &["--spec", "-"],
+        &valid_spec(10_000_000, 0.002),
+        false,
+    );
     assert!(
         err.contains("failed closed") && err.contains("M_start"),
         "{err}"
@@ -111,10 +128,70 @@ fn osc_screen_cli_help_spec_and_fail_closed_startup_margin() {
 }
 
 #[test]
-fn osc_screen_cli_lab_gates_and_exact_integer_hz() {
+fn osc_screen_cli_strict_json_rejects_unknown_malformed_and_fractional_hz() {
     let work = tempdir().unwrap();
     let root = work.path();
-    let spec = valid_spec(16_100_000.0, 0.08);
+
+    let mut unknown_root = valid_spec(10_000_000, 0.08);
+    unknown_root["extra_key"] = json!(1);
+    let (_, err) = run_spec(root, &["--spec", "-"], &unknown_root, false);
+    assert!(err.contains("unknown field"), "{err}");
+
+    let mut unknown_tank = valid_spec(10_000_000, 0.08);
+    unknown_tank["tank"]["q_ef"] = json!(40.0);
+    let (_, err) = run_spec(root, &["--spec", "-"], &unknown_tank, false);
+    assert!(err.contains("unknown field"), "{err}");
+
+    let mut unknown_corner = valid_spec(10_000_000, 0.08);
+    unknown_corner["corners"][0]["typo"] = json!(1);
+    let (_, err) = run_spec(root, &["--spec", "-"], &unknown_corner, false);
+    assert!(err.contains("unknown field"), "{err}");
+
+    for bad_n_cores in [json!(-5), json!(0), json!(1.5), json!("1000"), Value::Null] {
+        let mut s = valid_spec(10_000_000, 0.08);
+        s["tank"]["n_cores"] = bad_n_cores;
+        run_spec(root, &["--spec", "-"], &s, false);
+    }
+
+    for bad_hz in [
+        json!(10_000_000.4),
+        json!(0),
+        json!(-10),
+        json!("10000000"),
+        json!(9_007_199_254_740_993_u64),
+    ] {
+        let mut s = valid_spec(10_000_000, 0.08);
+        s["tank"]["f_target_hz"] = bad_hz;
+        run_spec(root, &["--spec", "-"], &s, false);
+    }
+
+    for (key, bad_val) in [
+        ("node", json!("bogus")),
+        ("node", json!(123)),
+        ("family", json!("bogus")),
+        ("family", json!("chip")),
+        ("family", json!(123)),
+        ("plane", json!("thin")),
+        ("plane", json!(123)),
+    ] {
+        let mut s = valid_spec(10_000_000, 0.08);
+        s[key] = bad_val;
+        run_spec(root, &["--spec", "-"], &s, false);
+    }
+
+    let mut missing_gm = valid_spec(10_000_000, 0.08);
+    missing_gm["corners"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("gm_start_s");
+    run_spec(root, &["--spec", "-"], &missing_gm, false);
+}
+
+#[test]
+fn osc_screen_cli_lab_gates_normalization_and_electrical_identity() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let spec = valid_spec(16_100_000, 0.08);
     let (_, err) = run_spec(root, &["--spec", "-", "--lab-root", "."], &spec, false);
     assert!(err.contains("lab screening failed"), "{err}");
 
@@ -134,38 +211,117 @@ fn osc_screen_cli_lab_gates_and_exact_integer_hz() {
     recant_lab::log_card(
         lab.path(),
         json!({
-            "card_id": "OSC-16P1",
+            "card_id": "OSC-16P1-GM80",
             "domain": "simulation",
             "kind": "DEAD",
-            "title": "Block 16.1 MHz",
-            "summary": "Exact integer Hz gate",
-            "reopen_condition": "Retune tank resonator",
+            "title": "Block 16.1 MHz at 80 mS on gf180",
+            "summary": "Exact integer Hz, normalized node and gm gate",
+            "reopen_condition": "Increase startup transconductance above 80 mS",
             "measured": {"match_rules": [{"all": [
                 {"field": "mode", "eq": "osc_screen"},
-                {"field": "f_hz", "eq": 16100000}
+                {"field": "node", "eq": "gf180"},
+                {"field": "f_target_hz", "eq": 16100000},
+                {"field": "gm_start_s", "lte": 0.08}
             ]}]}
         }),
         None,
     )
     .unwrap();
     let lab_str = lab.path().to_str().unwrap();
-    let (_, err) = run_spec(root, &["--spec", "-", "--lab-root", lab_str], &spec, false);
-    assert!(err.contains("blocked"), "{err}");
 
-    let (ok_val, _) = run_spec(
+    let mut alias_spec = valid_spec(16_100_000, 0.08);
+    alias_spec["node"] = json!("gf180mcu");
+    let (_, err) = run_spec(
         root,
         &["--spec", "-", "--lab-root", lab_str],
-        &valid_spec(16_200_000.0, 0.08),
+        &alias_spec,
+        false,
+    );
+    assert!(err.contains("blocked"), "{err}");
+
+    let (ok_gm, _) = run_spec(
+        root,
+        &["--spec", "-", "--lab-root", lab_str],
+        &valid_spec(16_100_000, 0.16),
         true,
     );
-    assert_eq!(ok_val.unwrap()["f_target_hz"], 16_200_000);
+    let rep_gm = ok_gm.unwrap();
+    assert_eq!(rep_gm["node"], "gf180");
+    assert_eq!(rep_gm["gm_start_s"], 0.16);
 }
 
 #[test]
-fn osc_screen_cli_calibrated_one_mhz_solid_package_and_22nm() {
+fn osc_screen_cli_calibrated_requires_gm_guards_plane_flags_and_fails_one_mhz_solid_at_50ms() {
     let work = tempdir().unwrap();
     let root = work.path();
-    let out = cli(root)
+
+    let missing_gm = cli(root)
+        .args(["--freq-mhz", "10", "--family", "package"])
+        .output()
+        .unwrap();
+    assert_eq!(missing_gm.status.code(), Some(1));
+    assert!(
+        String::from_utf8(missing_gm.stderr)
+            .unwrap()
+            .contains("--gm-start-ms")
+    );
+
+    for bad_plane_args in [
+        &[
+            "--gm-start-ms",
+            "50",
+            "--plane",
+            "keepout",
+            "--height-um",
+            "250",
+        ][..],
+        &[
+            "--gm-start-ms",
+            "50",
+            "--plane",
+            "keepout",
+            "--thickness-um",
+            "35",
+        ][..],
+        &[
+            "--gm-start-ms",
+            "50",
+            "--plane",
+            "keepout",
+            "--height-um",
+            "NaN",
+        ][..],
+        &[
+            "--gm-start-ms",
+            "50",
+            "--plane",
+            "keepout",
+            "--thickness-um",
+            "0",
+        ][..],
+        &["--gm-start-ms", "50", "--height-um", "250"][..],
+    ] {
+        let out = cli(root).args(bad_plane_args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{bad_plane_args:?}");
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("--plane solid")
+        );
+    }
+
+    let frac = cli(root)
+        .args(["--gm-start-ms", "50", "--freq-mhz", "10.0000004"])
+        .output()
+        .unwrap();
+    assert_eq!(frac.status.code(), Some(1));
+    assert!(
+        String::from_utf8(frac.stderr)
+            .unwrap()
+            .contains("exact integer Hz")
+    );
+
+    let fail_1m = cli(root)
         .args([
             "--freq-mhz",
             "1",
@@ -174,20 +330,47 @@ fn osc_screen_cli_calibrated_one_mhz_solid_package_and_22nm() {
             "--plane",
             "solid",
             "--node",
-            "gf180",
+            "gf180mcu",
+            "--gm-start-ms",
+            "50",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(fail_1m.status.code(), Some(1));
+    let err_1m = String::from_utf8(fail_1m.stderr).unwrap();
+    assert!(
+        err_1m.contains("failed closed") && err_1m.contains("M_start"),
+        "{err_1m}"
+    );
+
+    let pass_1m = cli(root)
+        .args([
+            "--freq-mhz",
+            "1",
+            "--family",
+            "package",
+            "--plane",
+            "solid",
+            "--node",
+            "gf180mcu",
+            "--gm-start-ms",
+            "2500",
         ])
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        pass_1m.status.success(),
         "{}",
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&pass_1m.stderr)
     );
-    let rep: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(rep["f_target_hz"], 1_000_000);
-    assert_eq!(rep["plane"], "solid");
-    assert_eq!(rep["startup_passed"], true);
-    assert!(rep["min_startup_margin"].as_f64().unwrap() >= 1.5);
+    let rep_1m: Value = serde_json::from_slice(&pass_1m.stdout).unwrap();
+    assert_eq!(rep_1m["node"], "gf180");
+    assert_eq!(rep_1m["f_target_hz"], 1_000_000);
+    assert_eq!(rep_1m["plane"], "solid");
+    assert_eq!(rep_1m["gm_start_s"], 2.5);
+    assert_eq!(rep_1m["gm_source"], "explicit_cli_gm_start_ms");
+    assert_eq!(rep_1m["startup_passed"], true);
+    assert_eq!(rep_1m["low_q_collapse_risk"], true);
 
     let out22 = cli(root)
         .args([
@@ -198,7 +381,9 @@ fn osc_screen_cli_calibrated_one_mhz_solid_package_and_22nm() {
             "--plane",
             "keepout",
             "--node",
-            "gf22fdx",
+            "22nm",
+            "--gm-start-ms",
+            "20",
         ])
         .output()
         .unwrap();
@@ -210,7 +395,32 @@ fn osc_screen_cli_calibrated_one_mhz_solid_package_and_22nm() {
     let rep22: Value = serde_json::from_slice(&out22.stdout).unwrap();
     assert_eq!(rep22["node"], "gf22fdx");
     assert_eq!(rep22["f_target_hz"], 50_000_000);
+    assert_eq!(rep22["load_provenance"], "[I] ANALYTICAL_ESTIMATE_22FDX");
     assert_eq!(rep22["startup_passed"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn osc_screen_cli_rejects_fifo_and_directory_without_blocking() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let fifo = root.join("spec.fifo");
+    let mk = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(mk.success());
+
+    let out_fifo = cli(root).arg("--spec").arg(&fifo).output().unwrap();
+    assert_eq!(out_fifo.status.code(), Some(1));
+    assert!(out_fifo.stdout.is_empty());
+    let err_fifo = String::from_utf8(out_fifo.stderr).unwrap();
+    assert!(err_fifo.contains("regular file"), "{err_fifo}");
+
+    let out_dir = cli(root).arg("--spec").arg(root).output().unwrap();
+    assert_eq!(out_dir.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out_dir.stderr)
+            .unwrap()
+            .contains("regular file")
+    );
 }
 
 #[test]

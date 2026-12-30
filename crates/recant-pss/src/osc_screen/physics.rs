@@ -1,10 +1,15 @@
 use super::{
-    CornerKind, CornerLoad, CornerResult, MARGINAL_STARTUP_WARNING, MAX_FREQ_PULL_RISK,
-    MAX_LEAKAGE_FRACTION_RISK, MIN_LOADED_Q_RISK, MIN_STARTUP_MARGIN, OscScreenSpec, TankInput,
+    CornerKind, CornerLoad, CornerResult, LOW_Q_PULL_SCOPE_WARNING, MARGINAL_STARTUP_WARNING,
+    MAX_FREQ_PULL_RISK, MAX_LEAKAGE_FRACTION_RISK, MIN_LOADED_Q_RISK, MIN_STARTUP_MARGIN,
+    OscFamily, OscNode, OscPlane, OscScreenSpec, TankInput,
 };
 use crate::Result;
-use recant_em3d::{Family, Performance, ReferencePlane, Search, evaluate_with_plane, optimize};
+use recant_em3d::{Performance, ReferencePlane, Search, evaluate_with_plane, optimize_family};
 use std::f64::consts::{PI, TAU};
+
+#[doc = "Explicit frequency-pull scope label emitted in reports to clarify low-Q limitations."]
+pub const FREQ_PULL_MODEL: &str =
+    "linear_small_signal_lc_pull_only_nonlinear_harmonic_pull_unmodeled_below_q5";
 
 pub(super) fn positive(v: f64) -> bool {
     v.is_finite() && v > 0.0
@@ -42,6 +47,9 @@ pub(super) fn solve_osc_omega(l_eff: f64, c_shunt: f64, c_core: f64, r_on: f64) 
     Ok(omega)
 }
 
+#[doc = "Evaluate linear small-signal LC pull, loaded Q, Barkhausen startup margin and energy."]
+#[doc = "Reported frequency pull is linear small-signal LC pull only; below Q_loaded < 5 nonlinear"]
+#[doc = "large-signal harmonic pulling can exceed -10% and triggers low_q_collapse_risk."]
 pub(super) fn evaluate_corner(
     tank: &TankInput,
     load: &CornerLoad,
@@ -64,8 +72,8 @@ pub(super) fn evaluate_corner(
     let r_p_tank_ohm = g_tank.recip();
     let r_p_eff_ohm = g_eff.recip();
     let q_loaded = r_p_eff_ohm / (omega * tank.l_eff_h);
-    let g_m_crit_s = g_eff;
-    let m_start = load.g_m_start_s * r_p_eff_ohm;
+    let gm_crit_s = g_eff;
+    let m_start = load.gm_start_s * r_p_eff_ohm;
     let startup_ok = m_start >= MIN_STARTUP_MARGIN;
     let hb_amplitude_ratio = if m_start > 1.0 {
         (1.0 - 1.0 / m_start).sqrt()
@@ -74,7 +82,9 @@ pub(super) fn evaluate_corner(
     };
     let hb_residual =
         ((omega * c_eff_f) - (omega * tank.l_eff_h).recip()).abs() / (omega * c_eff_f);
-    let freq_pull = (f_osc_hz - tank.f_target_hz) / tank.f_target_hz;
+    let f_target = tank.f_target_hz as f64;
+    let freq_pull = (f_osc_hz - f_target) / f_target;
+    let freq_pull_pct = freq_pull * 100.0;
     let freq_pull_ppm = freq_pull * 1e6;
     let amp = 0.5 * load.v_swing_v;
     let phases = tank.phases as f64;
@@ -89,7 +99,7 @@ pub(super) fn evaluate_corner(
         r_p_tank_ohm,
         r_p_eff_ohm,
         q_loaded,
-        g_m_crit_s,
+        gm_crit_s,
         m_start,
         e_tank_1q_fj,
         e_total_fj,
@@ -112,6 +122,7 @@ pub(super) fn evaluate_corner(
             load.corner.as_str()
         ));
     }
+    let low_q_collapse_risk = q_loaded < LOW_Q_PULL_SCOPE_WARNING;
     let mut risk_reasons = Vec::new();
     if !startup_ok {
         risk_reasons.push(format!(
@@ -130,17 +141,24 @@ pub(super) fn evaluate_corner(
     }
     if q_loaded < MIN_LOADED_Q_RISK {
         risk_reasons.push(format!(
-            "{}: loaded Q {:.3} < {:.1}",
+            "{}: severe low-Q collapse risk (Q_loaded {:.3} < {:.1}; linear pull unmodeled below Q 5)",
             load.corner.as_str(),
             q_loaded,
             MIN_LOADED_Q_RISK
+        ));
+    } else if low_q_collapse_risk {
+        risk_reasons.push(format!(
+            "{}: low-Q collapse risk (Q_loaded {:.3} < {:.1}; nonlinear harmonic pull unmodeled)",
+            load.corner.as_str(),
+            q_loaded,
+            LOW_Q_PULL_SCOPE_WARNING
         ));
     }
     if freq_pull.abs() > MAX_FREQ_PULL_RISK {
         risk_reasons.push(format!(
             "{}: frequency pull {:.2}% exceeds 5%",
             load.corner.as_str(),
-            freq_pull * 100.0
+            freq_pull_pct
         ));
     }
     if e_leakage_fj > MAX_LEAKAGE_FRACTION_RISK * e_total_fj {
@@ -155,14 +173,17 @@ pub(super) fn evaluate_corner(
         temp_c: load.temp_c,
         f_osc_hz,
         freq_pull,
+        freq_pull_pct,
         freq_pull_ppm,
         c_eff_f,
         r_p_tank_ohm,
         r_p_eff_ohm,
         q_loaded,
-        g_m_crit_s,
+        gm_start_s: load.gm_start_s,
+        gm_crit_s,
         m_start,
         startup_ok,
+        low_q_collapse_risk,
         hb_amplitude_ratio,
         hb_residual,
         e_core_ohmic_fj,
@@ -174,82 +195,99 @@ pub(super) fn evaluate_corner(
     })
 }
 
-#[doc = "Couple an evaluated recant-em3d performance record to calibrated GF180 or 22FDX loads."]
+struct NodePreset {
+    provenance: &'static str,
+    v_swing_v: f64,
+    c_core_per_core_f: [f64; 3],
+    r_on_per_core_ohm: [f64; 3],
+    i_leak_per_core_a: [f64; 3],
+    gm_corner_scale: [f64; 3],
+}
+
+fn node_preset(node: OscNode) -> Result<NodePreset> {
+    match node {
+        OscNode::Gf180 => Ok(NodePreset {
+            provenance: "[S] GF180_PSS_FREDKIN_SEED5_PRESET",
+            v_swing_v: 1.9,
+            c_core_per_core_f: [77.832e-15, 75.564e-15, 81.390e-15],
+            r_on_per_core_ohm: [5530.0, 8350.0, 3680.0],
+            i_leak_per_core_a: [8.7e-9, 4.1e-9, 92.1e-9],
+            gm_corner_scale: [1.00, 0.78, 1.18],
+        }),
+        OscNode::Gf22Fdx => Ok(NodePreset {
+            provenance: "[I] ANALYTICAL_ESTIMATE_22FDX",
+            v_swing_v: 0.80,
+            c_core_per_core_f: [18.0e-15, 18.0e-15 * 1.04, 18.0e-15 * 0.96],
+            r_on_per_core_ohm: [6000.0, 6000.0 * 1.38, 6000.0 * 0.74],
+            i_leak_per_core_a: [
+                79.2e-9,
+                79.2e-9 * 0.25,
+                79.2e-9 * 4.00 * ((125.0 - 27.0) / 35.0_f64).exp(),
+            ],
+            gm_corner_scale: [1.00, 0.78, 1.18],
+        }),
+        OscNode::Custom => {
+            Err("calibrated preset requires gf180 or gf22fdx; use --spec for custom".into())
+        }
+    }
+}
+
+#[doc = "Couple an evaluated recant-em3d performance record to anchored GF180 or 22FDX loads."]
+#[doc = "Requires an explicit TT startup transconductance gm_start_tt_s in siemens."]
 pub fn calibrated_spec_from_perf(
-    node: &str,
+    node: OscNode,
     perf: &Performance,
     plane: ReferencePlane,
-    g_m_start_override_s: Option<f64>,
+    gm_start_tt_s: f64,
+    gm_source: &str,
 ) -> Result<OscScreenSpec> {
-    if perf.design.family == Family::Chip {
-        return Err("calibrated osc-screen supports Air, Pcb or Package families".into());
+    if !positive(gm_start_tt_s) {
+        return Err("explicit gm_start_tt_s must be positive finite".into());
     }
-    let (v_swing, c_core_per_core_tt, r_on_per_core_tt, i_leak_tt_per_core) =
-        match node.to_ascii_lowercase().as_str() {
-            "gf180" | "gf180mcu" => (1.9, 81.4e-15, 220.0, 2.2e-9),
-            "gf22fdx" | "22nm" | "22fdx" => (0.80, 18.0e-15, 310.0, 35.0e-9),
-            _ => {
-                return Err(format!(
-                    "unsupported calibrated node {node}, use gf180 or gf22fdx"
-                ));
-            }
-        };
-    let f_hz = perf.f_hz;
+    if gm_source.trim().is_empty() {
+        return Err("gm_source label must not be empty".into());
+    }
+    let family = OscFamily::try_from_em3d(perf.design.family)?;
+    let preset = node_preset(node)?;
     let unit_tank = TankInput::from_em3d(perf, 4, 1)?;
-    let max_c_per_core = c_core_per_core_tt * 1.04;
-    let n_cores = (unit_tank.c_total_f / max_c_per_core).floor().max(1.0) as u64;
+    let max_c_per_core = preset.c_core_per_core_f.into_iter().fold(0.0_f64, f64::max);
+    let count = (unit_tank.c_total_f / max_c_per_core).floor();
+    if !positive(count) {
+        return Err("tank capacitance cannot fit one calibrated core across corners".into());
+    }
+    let n_cores = count as u64;
     let tank = TankInput {
         n_cores,
         ..unit_tank
     };
-    let w = TAU * f_hz;
-    let g_tank_nom = (w * tank.l_eff_h * tank.q_eff).recip();
-    let r_on_tt = r_on_per_core_tt / n_cores as f64;
-    let c_core_tt = c_core_per_core_tt * n_cores as f64;
-    let g_core_tt =
-        w * w * r_on_tt * c_core_tt * c_core_tt / (1.0 + (w * r_on_tt * c_core_tt).powi(2));
-    let gm_base = g_m_start_override_s.unwrap_or(3.0 * (g_tank_nom + g_core_tt));
-    let corners = [
-        (CornerKind::Tt, 27, 1.00, 1.00, 1.00, 1.00),
-        (CornerKind::Ss, -40, 1.38, 1.04, 0.78, 0.25),
-        (
-            CornerKind::Ff,
-            125,
-            0.74,
-            0.96,
-            1.18,
-            4.00 * ((125.0 - 27.0) / 35.0_f64).exp(),
-        ),
-    ]
-    .map(
-        |(corner, temp_c, r_mul, c_mul, gm_mul, leak_mul)| CornerLoad {
+    let n_f = n_cores as f64;
+    let meta = [
+        (CornerKind::Tt, 27),
+        (CornerKind::Ss, -40),
+        (CornerKind::Ff, 125),
+    ];
+    let corners = std::array::from_fn(|i| {
+        let (corner, temp_c) = meta[i];
+        CornerLoad {
             corner,
             temp_c,
-            r_on_eff_ohm: r_on_tt * r_mul,
-            c_core_f: c_core_tt * c_mul,
-            v_swing_v: v_swing,
-            g_m_start_s: gm_base * gm_mul,
-            i_leak_a: i_leak_tt_per_core * n_cores as f64 * leak_mul,
-        },
-    );
-    let family_label = match perf.design.family {
-        Family::Air => "Air",
-        Family::Pcb => "Pcb",
-        Family::Package => "Package",
-        Family::Chip => "Chip",
-    };
+            r_on_eff_ohm: preset.r_on_per_core_ohm[i] / n_f,
+            c_core_f: preset.c_core_per_core_f[i] * n_f,
+            v_swing_v: preset.v_swing_v,
+            gm_start_s: gm_start_tt_s * preset.gm_corner_scale[i],
+            i_leak_a: preset.i_leak_per_core_a[i] * n_f,
+        }
+    });
     let plane_label = match plane {
-        ReferencePlane::KeepOut => "keepout",
-        ReferencePlane::SolidCopper { .. } => "solid",
+        ReferencePlane::KeepOut => OscPlane::KeepOut,
+        ReferencePlane::SolidCopper { .. } => OscPlane::Solid,
     };
     Ok(OscScreenSpec {
-        node: if node.to_ascii_lowercase().starts_with("gf180") {
-            "gf180".into()
-        } else {
-            "gf22fdx".into()
-        },
-        family: Some(family_label.into()),
-        plane: Some(plane_label.into()),
+        node,
+        family: Some(family),
+        plane: Some(plane_label),
+        gm_source: gm_source.to_owned(),
+        load_provenance: preset.provenance.to_owned(),
         tank,
         corners,
     })
@@ -257,36 +295,34 @@ pub fn calibrated_spec_from_perf(
 
 #[doc = "Couple a qualified winding from a precomputed EM3D search grid to GF180 or 22FDX loads."]
 pub fn calibrated_spec_from_grid(
-    node: &str,
-    f_hz: f64,
-    family: Family,
+    node: OscNode,
+    f_hz: u64,
+    family: OscFamily,
     plane: ReferencePlane,
     grid: &[Search],
-    g_m_start_override_s: Option<f64>,
+    gm_start_tt_s: f64,
 ) -> Result<OscScreenSpec> {
-    if family == Family::Chip {
-        return Err("calibrated osc-screen supports Air, Pcb or Package families".into());
-    }
     let best = grid
         .iter()
-        .find(|s| s.family == family)
+        .find(|s| s.family == family.em3d())
         .and_then(|s| s.best.as_ref())
-        .ok_or_else(|| format!("no qualified {family:?} coil at {f_hz} Hz"))?;
-    let perf = match plane {
-        ReferencePlane::KeepOut => evaluate_with_plane(best.design, f_hz, ReferencePlane::KeepOut)?,
-        ReferencePlane::SolidCopper { .. } => evaluate_with_plane(best.design, f_hz, plane)?,
-    };
-    calibrated_spec_from_perf(node, &perf, plane, g_m_start_override_s)
+        .ok_or_else(|| format!("no qualified {} coil at {f_hz} Hz", family.as_str()))?;
+    let perf = evaluate_with_plane(best.design, f_hz as f64, plane)?;
+    calibrated_spec_from_perf(node, &perf, plane, gm_start_tt_s, "explicit_api")
 }
 
-#[doc = "Couple a qualified recant-em3d winding to calibrated GF180 or 22FDX three-corner loads."]
+#[doc = "Search one requested winding family and couple it to anchored GF180 or 22FDX loads."]
 pub fn calibrated_spec(
-    node: &str,
-    f_hz: f64,
-    family: Family,
+    node: OscNode,
+    f_hz: u64,
+    family: OscFamily,
     plane: ReferencePlane,
-    g_m_start_override_s: Option<f64>,
+    gm_start_tt_s: f64,
 ) -> Result<OscScreenSpec> {
-    let grid = optimize(f_hz)?;
-    calibrated_spec_from_grid(node, f_hz, family, plane, &grid, g_m_start_override_s)
+    let search = optimize_family(family.em3d(), f_hz as f64)?;
+    let best = search
+        .best
+        .ok_or_else(|| format!("no qualified {} coil at {f_hz} Hz", family.as_str()))?;
+    let perf = evaluate_with_plane(best.design, f_hz as f64, plane)?;
+    calibrated_spec_from_perf(node, &perf, plane, gm_start_tt_s, "explicit_api")
 }

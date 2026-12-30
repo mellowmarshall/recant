@@ -1,8 +1,8 @@
 #![doc = "Compare the public plane evaluator and the qualified designs from the built CLI."]
 use recant_em3d::{
-    Family, Geometry,
+    Family, Geometry, PlaneModel,
     ReferencePlane::{KeepOut, SolidCopper},
-    evaluate, evaluate_with_plane,
+    evaluate, evaluate_with_plane, evaluate_with_plane_model, optimize,
 };
 use serde_json::{Value, json};
 use std::{f64::consts::TAU, process::Command};
@@ -153,5 +153,74 @@ fn qualified_spirals_match_cli_and_obey_height_limits() {
             }
             prev = v;
         }
+    }
+}
+
+#[test]
+fn dodd_deeds_matches_leontovich_in_strong_screening_and_unlocks_weak_screening() {
+    let mut pkg_10m = None;
+    for f in [10e6, 50e6, 100e6, 500e6] {
+        for search in optimize(f).unwrap() {
+            let height_m = match search.family {
+                Family::Package => 250e-6,
+                Family::Pcb => 1.6e-3,
+                _ => continue,
+            };
+            let best = search.best.unwrap();
+            let design = best.design;
+            if f == 10e6 && search.family == Family::Package {
+                pkg_10m = Some(best);
+            }
+            let plane = SolidCopper {
+                height_m,
+                thickness_m: 35e-6,
+            };
+            let dd = evaluate_with_plane_model(design, f, plane, PlaneModel::DoddDeeds).unwrap();
+            let leo = evaluate_with_plane_model(design, f, plane, PlaneModel::Leontovich).unwrap();
+            let l_err = (leo.l_h / dd.l_h - 1.0).abs();
+            let r_err = (leo.r_plane_ohm / dd.r_plane_ohm - 1.0).abs();
+            assert!(
+                l_err <= 0.0005,
+                "{:?} {f} Hz L diff {l_err:.6} exceeds 0.05%",
+                search.family
+            );
+            assert!(
+                r_err <= 0.031,
+                "{:?} {f} Hz R diff {r_err:.6} exceeds 3.1%",
+                search.family
+            );
+        }
+    }
+    let pkg_10m = pkg_10m.unwrap();
+    for thickness_m in [1e-6, 10e-9] {
+        let plane = SolidCopper {
+            height_m: 250e-6,
+            thickness_m,
+        };
+        assert!(
+            evaluate_with_plane_model(pkg_10m.design, 10e6, plane, PlaneModel::Leontovich).is_err()
+        );
+        let dd = evaluate_with_plane(pkg_10m.design, 10e6, plane).unwrap();
+        assert!(dd.l_h > 0.0 && dd.l_h < pkg_10m.l_h);
+        assert!(dd.r_plane_ohm > 0.0 && dd.r_plane_ohm.is_finite());
+        assert!(dd.q_eff > 0.0 && dd.q_eff < pkg_10m.q_eff);
+    }
+    for f in [1e6, 500e3] {
+        let pkg = optimize(f)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.family == Family::Package)
+            .unwrap()
+            .best
+            .unwrap();
+        let plane = SolidCopper {
+            height_m: 250e-6,
+            thickness_m: 35e-6,
+        };
+        assert!(evaluate_with_plane_model(pkg.design, f, plane, PlaneModel::Leontovich).is_err());
+        let dd = evaluate_with_plane(pkg.design, f, plane).unwrap();
+        assert!(dd.l_h > 0.0 && dd.l_h < pkg.l_h);
+        assert!(dd.r_plane_ohm > 0.0 && dd.r_plane_ohm.is_finite());
+        assert!(dd.q_eff > 0.0 && dd.q_eff < pkg.q_eff);
     }
 }

@@ -18,11 +18,12 @@ mod thermal_validation;
 
 pub use coil_fem::{Winding, WoundResult, solve_winding};
 pub use coil_opt::{
-    Family, Geometry, Performance, Search, evaluate, evaluate_with_plane, optimize,
+    Family, Geometry, Performance, Search, evaluate, evaluate_with_plane,
+    evaluate_with_plane_model, optimize,
 };
 pub use interface_b::{export, sweep, validate};
 pub use peec::{Loop, inductance, skin_depth};
-pub use plane::ReferencePlane;
+pub use plane::{PlaneModel, ReferencePlane};
 pub use thermal_fem::{Stack, Temperatures, solve_stack};
 pub use thermal_validation::thermal_validation;
 

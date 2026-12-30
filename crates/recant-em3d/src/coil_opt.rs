@@ -1,6 +1,6 @@
 use crate::{
     Family::*,
-    Loop, ReferencePlane, Result, inductance,
+    Loop, PlaneModel, ReferencePlane, Result, inductance,
     peec::round_loss,
     positive,
     rf_cap::{Parasitics, extract},
@@ -170,25 +170,39 @@ fn check_frequency(f: f64) -> Result<()> {
 #[doc = "Compute a candidate response, rejecting operation at or above resonance."]
 #[doc = "Assumes a magnetic keep-out. Use evaluate_with_plane for a continuous conductor."]
 pub fn evaluate(d: Geometry, f: f64) -> Result<Performance> {
-    solve(d, f, 2, ReferencePlane::KeepOut)
+    solve(d, f, 2, ReferencePlane::KeepOut, PlaneModel::DoddDeeds)
 }
 
-#[doc = "Evaluate magnetic plane loading with the same electric and thermal stack as evaluate."]
+#[doc = "Evaluate magnetic plane loading with the exact complex Dodd-Deeds slab model."]
 #[doc = "Measure height from the lowest winding centreline to the plane surface."]
-#[doc = "The plane uses the isolated strip or wire currents at each temperature. Holding these"]
-#[doc = "currents fixed can underestimate Q by about 8–14% at 10–100 MHz. The estimated"]
-#[doc = "difference for the qualified 500 MHz package spiral was below 0.3%."]
+#[doc = "The plane uses the isolated strip or wire currents at each temperature."]
 pub fn evaluate_with_plane(d: Geometry, f: f64, plane: ReferencePlane) -> Result<Performance> {
+    evaluate_with_plane_model(d, f, plane, PlaneModel::DoddDeeds)
+}
+
+#[doc = "Evaluate magnetic plane loading with an explicit plane solver model."]
+pub fn evaluate_with_plane_model(
+    d: Geometry,
+    f: f64,
+    plane: ReferencePlane,
+    model: PlaneModel,
+) -> Result<Performance> {
     match plane {
         ReferencePlane::KeepOut => evaluate(d, f),
         ReferencePlane::SolidCopper { .. } if d.family == Chip => {
             Err("chip geometry already includes a substrate and shield")
         }
-        ReferencePlane::SolidCopper { .. } => solve(d, f, 2, plane),
+        ReferencePlane::SolidCopper { .. } => solve(d, f, 2, plane, model),
     }
 }
 
-fn solve(d: Geometry, f: f64, refine: usize, plane: ReferencePlane) -> Result<Performance> {
+fn solve(
+    d: Geometry,
+    f: f64,
+    refine: usize,
+    plane: ReferencePlane,
+    model: PlaneModel,
+) -> Result<Performance> {
     check_frequency(f)?;
     let rings = d.rings()?;
     plane.validate(d.thickness_m)?;
@@ -224,12 +238,16 @@ fn solve(d: Geometry, f: f64, refine: usize, plane: ReferencePlane) -> Result<Pe
     for _ in 0..16 {
         let (l, r, loading) = if let Some(strip) = &strip {
             let (l, r, currents) = strip.solve(temp)?;
-            (l, r, plane.loading(&strip.filaments, &currents, f, temp)?)
+            (
+                l,
+                r,
+                plane.loading_with_model(&strip.filaments, &currents, f, temp, model)?,
+            )
         } else {
             (
                 external,
                 round_loss(&rings, f, temp)?,
-                plane.loading(&rings, &unit[..rings.len()], f, temp)?,
+                plane.loading_with_model(&rings, &unit[..rings.len()], f, temp, model)?,
             )
         };
         let l = l + correction - loading.image_h;
@@ -375,7 +393,7 @@ pub fn optimize(f: f64) -> Result<Vec<Search>> {
         let grid = candidates(family);
         let mut valid = Vec::new();
         for &d in &grid {
-            match solve(d, f, 1, ReferencePlane::KeepOut) {
+            match solve(d, f, 1, ReferencePlane::KeepOut, PlaneModel::DoddDeeds) {
                 Ok(v) if eligible(&v) => valid.push(v),
                 Ok(_) | Err("at or above resonance" | "invalid or overdamped resonator") => {}
                 Err(e) => return Err(e),
@@ -385,7 +403,13 @@ pub fn optimize(f: f64) -> Result<Vec<Search>> {
         let mut best: Option<Performance> = None;
         let mut refined = 0;
         for v in valid.iter().take(8) {
-            let candidate = solve(v.design, f, 2, ReferencePlane::KeepOut)?;
+            let candidate = solve(
+                v.design,
+                f,
+                2,
+                ReferencePlane::KeepOut,
+                PlaneModel::DoddDeeds,
+            )?;
             refined += 1;
             if eligible(&candidate) && best.as_ref().is_none_or(|b| candidate.q_eff > b.q_eff) {
                 best = Some(candidate);

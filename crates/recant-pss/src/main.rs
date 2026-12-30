@@ -3,9 +3,11 @@ use std::env;
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let codesign = args.first().map(String::as_str) == Some("codesign")
-        && args.get(1).is_none_or(|s| s.starts_with('-'));
-    if !codesign && args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
+    let subcmd = matches!(
+        args.first().map(String::as_str),
+        Some("codesign" | "osc-screen")
+    ) && args.get(1).is_none_or(|s| s.starts_with('-'));
+    if !subcmd && args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
         println!(
             "recant-pss WORKSPACE fredkin|sram|array|asap7|xor|weak|mac-a|mac-b|row
   --live                 compare with ngspice 45.2
@@ -40,8 +42,14 @@ recant-pss discover WORKSPACE fredkin|xor|weak|external [--deck FILE]
 recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
   Run from a GF180 discovery workspace with 48-interval Fredkin tables.
   The default is 10 MHz and both planes. The CMOS reference spans 1 to 100 MHz.
-  Use 1 MHz with --plane keepout for the certified wound coils.
-  Uses the local lab.db when present. An explicit DIR must contain lab.db."
+  1 MHz includes the six certified wound coils alongside keep-out and solid-copper windings.
+  Uses the local lab.db when present. An explicit DIR must contain lab.db.
+
+recant-pss osc-screen [--spec FILE|-] [--freq-mhz F] [--family air|pcb|package]
+  [--plane keepout|solid] [--node gf180|gf22fdx] [--height-um H] [--thickness-um T]
+  [--gm-start-ms G] [--lab-root DIR]
+  Screen autonomous LC oscillator startup margin, loaded Q, frequency pull and
+  steady-state energy across TT, SS and FF corners. Fails closed if M_start < 1.5."
         );
         return std::process::ExitCode::SUCCESS;
     }

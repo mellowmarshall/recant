@@ -52,7 +52,7 @@ const USAGE: &str =
     "recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
   Run from a GF180 discovery workspace with 48-interval Fredkin tables.
   The default is 10 MHz and both planes. The CMOS reference spans 1 to 100 MHz.
-  Use 1 MHz with --plane keepout for the certified wound coils.
+  1 MHz includes the six certified wound coils alongside keep-out and solid-copper windings.
   Uses the local lab.db when present. An explicit DIR must contain lab.db.";
 
 impl CodesignReport {

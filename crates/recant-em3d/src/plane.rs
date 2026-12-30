@@ -1,12 +1,23 @@
+mod dodd_deeds;
+
 use crate::{Loop, MU0, Result, peec::mutual, positive, sigma, skin_depth, strip::Z};
 use std::f64::consts::{PI, TAU};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc = "Electromagnetic solver used for a continuous conducting reference plane."]
+pub enum PlaneModel {
+    #[doc = "Exact analytical complex Dodd-Deeds reflection integral for a finite-thickness slab."]
+    DoddDeeds,
+    #[doc = "Strong-screening Leontovich surface-impedance and receded-image approximation."]
+    Leontovich,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[doc = "Magnetic boundary below the winding. Electric loading stays fixed."]
 pub enum ReferencePlane {
     #[doc = "No continuous conductor under the winding."]
     KeepOut,
-    #[doc = "Infinite nonmagnetic copper sheet in the good-conductor image approximation."]
+    #[doc = "Infinite nonmagnetic copper slab evaluated with the exact complex Dodd-Deeds reflection integral."]
     SolidCopper {
         #[doc = "Distance from the lowest turn centreline to the upper surface in metres (0.1 µm to 1 m)."]
         height_m: f64,
@@ -36,12 +47,13 @@ impl ReferencePlane {
         Ok(())
     }
 
-    pub(crate) fn loading(
+    pub(crate) fn loading_with_model(
         self,
         rings: &[Loop],
         currents: &[Z],
         f: f64,
         temp: f64,
+        model: PlaneModel,
     ) -> Result<Loading> {
         let Self::SolidCopper {
             height_m,
@@ -50,19 +62,29 @@ impl ReferencePlane {
         else {
             return Ok(Loading::default());
         };
-        let (resistance, recession) = surface(thickness_m, f, temp)?;
-        let omega_mu = TAU * f * MU0;
-        let impedance = resistance.hypot(omega_mu * recession);
-        if !(0.0..=0.15).contains(&(impedance / (omega_mu * height_m))) {
-            return Err("reference plane outside strong-screening Leontovich regime");
+        if !positive(height_m) || !positive(thickness_m) || !positive(f) {
+            return Err("invalid copper plane height, thickness or frequency");
         }
-        let field = Field { rings, currents };
-        let image_h = field.image(height_m + recession);
-        let loss_ohm = resistance * field.integral(height_m)?;
-        if !positive(image_h) || !positive(loss_ohm) {
-            return Err("invalid image or plane loss");
+        match model {
+            PlaneModel::DoddDeeds => {
+                dodd_deeds::loading(rings, currents, height_m, thickness_m, f, temp)
+            }
+            PlaneModel::Leontovich => {
+                let (resistance, recession) = surface(thickness_m, f, temp)?;
+                let omega_mu = TAU * f * MU0;
+                let impedance = resistance.hypot(omega_mu * recession);
+                if !(0.0..=0.15).contains(&(impedance / (omega_mu * height_m))) {
+                    return Err("reference plane outside strong-screening Leontovich regime");
+                }
+                let field = Field { rings, currents };
+                let image_h = field.image(height_m + recession);
+                let loss_ohm = resistance * field.integral(height_m)?;
+                if !positive(image_h) || !positive(loss_ohm) {
+                    return Err("invalid image or plane loss");
+                }
+                Ok(Loading { image_h, loss_ohm })
+            }
         }
-        Ok(Loading { image_h, loss_ohm })
     }
 }
 

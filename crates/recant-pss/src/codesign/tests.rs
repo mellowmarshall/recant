@@ -78,19 +78,72 @@ fn invalid_plane_errors_are_preserved() {
         pitch_m: 75e-6,
         turns: 2,
     };
-    let thin = SolidCopper {
+    let overlapping = SolidCopper {
+        height_m: 25e-6,
+        thickness_m: 35e-6,
+    };
+    let too_thin = SolidCopper {
         height_m: 250e-6,
-        thickness_m: 10e-9,
+        thickness_m: 1e-12,
     };
     for (geometry, plane, reason) in [
-        (PACKAGE, thin, "strong-screening"),
+        (PACKAGE, overlapping, "invalid copper plane"),
+        (PACKAGE, too_thin, "invalid copper plane"),
         (chip, PLANE, "substrate"),
     ] {
         let expected = evaluate_with_plane(geometry, 10e6, plane).unwrap_err();
-        assert!(expected.contains(reason));
+        assert!(expected.contains(reason), "{expected}");
         let error = evaluate_coupled(tmp.path(), 10e6, custom(geometry, plane), None).unwrap_err();
         assert_eq!(error, expected);
     }
+}
+
+#[test]
+fn one_mhz_package_and_thin_copper_solid_planes_succeed() {
+    let grid_1m = optimize(1e6).unwrap();
+    for (family, height_m) in [
+        (Family::Air, 1.6e-3),
+        (Family::Pcb, 1.6e-3),
+        (Family::Package, 250e-6),
+    ] {
+        let keep = Coil::physical(
+            CoilSource::Qualified {
+                family,
+                plane: KeepOut,
+            },
+            &grid_1m,
+            1e6,
+        )
+        .unwrap();
+        let solid = Coil::physical(
+            CoilSource::Qualified {
+                family,
+                plane: SolidCopper {
+                    height_m,
+                    thickness_m: 35e-6,
+                },
+            },
+            &grid_1m,
+            1e6,
+        )
+        .unwrap();
+        assert!(solid.l_eff_h > 0. && solid.l_eff_h < keep.l_eff_h);
+        assert!(solid.q_eff > 0. && solid.q_eff < keep.q_eff);
+        assert!(solid.r_plane_ohm > 0.);
+        assert!(solid.srf_hz > 2e6);
+    }
+    let thin_10nm = SolidCopper {
+        height_m: 250e-6,
+        thickness_m: 10e-9,
+    };
+    let thin_1um = SolidCopper {
+        height_m: 250e-6,
+        thickness_m: 1e-6,
+    };
+    let c_10nm = Coil::physical(custom(PACKAGE, thin_10nm), &[], 10e6).unwrap();
+    let c_1um = Coil::physical(custom(PACKAGE, thin_1um), &[], 10e6).unwrap();
+    assert!(c_10nm.r_plane_ohm > 0. && c_10nm.r_plane_ohm < c_1um.r_plane_ohm);
+    assert!(c_10nm.q_eff > c_1um.q_eff);
 }
 
 #[test]

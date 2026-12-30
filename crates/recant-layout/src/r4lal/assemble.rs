@@ -7,7 +7,7 @@ use crate::r4lal::core::Core;
 use crate::r4lal::gds_in::GdsStruct;
 use crate::r4lal::htree::{Frame, Plate, ballast_rows, draw_tree};
 use crate::r4lal::library::CellLibrary;
-use crate::r4lal::maze::draw;
+use crate::r4lal::maze_draw::draw;
 use crate::r4lal::place::{Inst, PinRef};
 use crate::r4lal::rc::Attach;
 use crate::r4lal::tech::Tech;

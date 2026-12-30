@@ -345,7 +345,17 @@ pub(crate) fn emit_linear(
     }
     let temp_vars = vars[temp_start..].to_vec();
     check_bounds(layers.len(), total_taps, vars.len())?;
-    check_chain_overflow(layers, &offsets, width, opts.input_range, opts.overflow, 0)?;
+    check_chain_overflow(
+        layers,
+        &offsets,
+        width,
+        opts.input_range,
+        None,
+        opts.lowering,
+        opts.overflow,
+        true,
+        0,
+    )?;
 
     let mut source = String::new();
     write_header(&mut source, &vars);

@@ -82,13 +82,30 @@ fn parse_input_range(raw: &str) -> Result<(i32, i32), String> {
     Ok((lo, hi))
 }
 
-fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
+#[derive(Debug, PartialEq, Eq)]
+enum CliError {
+    ConflictingFlags(&'static str),
+    InvalidArg(String),
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ConflictingFlags(msg) => write!(f, "{msg}\n{USAGE}"),
+            Self::InvalidArg(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+fn parse(args: impl Iterator<Item = String>) -> Result<Args, CliError> {
     let mut a = Args::default();
     let mut it = args;
     while let Some(arg) = it.next() {
         if !arg.starts_with("--") {
             if a.source.replace(arg.into()).is_some() {
-                return Err(format!("one source file only\n{USAGE}"));
+                return Err(CliError::InvalidArg(format!(
+                    "one source file only\n{USAGE}"
+                )));
             }
             continue;
         }
@@ -105,20 +122,37 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
         let v = it
             .next()
-            .ok_or_else(|| format!("{arg} needs a value\n{USAGE}"))?;
+            .ok_or_else(|| CliError::InvalidArg(format!("{arg} needs a value\n{USAGE}")))?;
         match arg.as_str() {
-            "--width" => a.width = v.parse().map_err(|_| format!("bad --width {v:?}"))?,
+            "--width" => {
+                a.width = v
+                    .parse()
+                    .map_err(|_| CliError::InvalidArg(format!("bad --width {v:?}")))?
+            }
             "--out" => a.out = Some(v.into()),
             "--emit-rc" => a.emit_rc = Some(v.into()),
-            "--onnx-target" => a.onnx_target = Some(parse_onnx_target(&v)?),
-            "--input-range" => a.input_range = Some(parse_input_range(&v)?),
+            "--onnx-target" => {
+                a.onnx_target = Some(parse_onnx_target(&v).map_err(CliError::InvalidArg)?)
+            }
+            "--input-range" => {
+                a.input_range = Some(parse_input_range(&v).map_err(CliError::InvalidArg)?)
+            }
             "--zero" => a.zero.push(v),
             "--cells" => a.cells = Some(v.into()),
             "--char" => a.chars.push(v.into()),
             "--export-cells" => a.export = Some(v.into()),
             "--characterize" => a.characterize = Some(v.into()),
-            _ => return Err(format!("unknown option {arg}\n{USAGE}")),
+            _ => {
+                return Err(CliError::InvalidArg(format!(
+                    "unknown option {arg}\n{USAGE}"
+                )));
+            }
         }
+    }
+    if a.modular_wrap && a.input_range.is_some() {
+        return Err(CliError::ConflictingFlags(
+            "--input-range cannot be combined with --modular-wrap (input_range applies only to Exact mode)",
+        ));
     }
     Ok(a)
 }
@@ -204,7 +238,7 @@ fn is_onnx(path: &Path) -> bool {
 }
 
 fn main() -> Result<(), String> {
-    let a = parse(std::env::args().skip(1))?;
+    let a = parse(std::env::args().skip(1)).map_err(|e| e.to_string())?;
     let external = a.cells.as_deref().map(CellLibrary::load).transpose()?;
     let lib = match &external {
         Some(lib) => lib,

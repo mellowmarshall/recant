@@ -10,8 +10,9 @@ use crate::kernels::Kernel;
 use crate::optical::{RevCircuit, RevGate};
 use crate::optical_synth;
 use crate::r4lal::{R4lalCell, R4lalCellKind, R4lalError, R4lalNetlist, R4lalWire};
+use crate::r4lal_cancel::compute_useful_logic_ops;
 use crate::r4lal_match::match_fused_cell;
-use crate::r4lal_verify::{compute_metrics, compute_useful_logic_ops, verify_zero_garbage};
+use crate::r4lal_verify::{compute_metrics, verify_zero_garbage};
 
 struct R4lalBuilder {
     wires: Vec<R4lalWire>,
@@ -253,6 +254,11 @@ pub fn lower_rev_circuit_r4lal(
     Ok(net)
 }
 
+#[doc = "Count polarity-aware useful logic ops of a `RevCircuit` without lowering to physical R4LAL cells."]
+pub fn circuit_useful_logic_ops(circuit: &RevCircuit) -> u64 {
+    compute_useful_logic_ops(&circuit.gates)
+}
+
 #[doc = "Lower an R-MIR `Module` directly into a verified bijective 4-phase `R4lalNetlist`."]
 pub fn lower_module_r4lal(
     m: &Module,
@@ -266,6 +272,7 @@ pub fn lower_module_r4lal(
         optical_synth::synthesize_staged_and_direct(m, width, zero).map_err(R4lalError::Invalid)?;
     let direct_ops = compute_useful_logic_ops(&direct.gates);
     let mut net = lower_rev_circuit_r4lal(&staged, &m.main.name)?;
+    net.metrics.raw_staged_ops = net.metrics.useful_logic_ops;
     net.metrics.useful_logic_ops = net.metrics.useful_logic_ops.min(direct_ops);
     Ok(net)
 }

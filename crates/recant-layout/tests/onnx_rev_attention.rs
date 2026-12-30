@@ -582,7 +582,7 @@ fn onnx_causal_rev_attention_compiles_to_clean_gf180_gdsii_and_asta() {
     let (m, staged) = lower_rc_source_r4lal("rev_attn_w158_b4", &prog.source, 4, &zero).unwrap();
     let direct = synthesize_module(&m, 4, &prog.zero_indices()).unwrap();
     let direct_net = lower_rev_circuit_r4lal(&direct, "rev_attn_w158_b4").unwrap();
-    assert!(staged.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops);
+    assert!(staged.metrics.raw_staged_ops <= direct_net.metrics.useful_logic_ops);
 
     let (_, b2) = compile_onnx("rev_attn_w158_b4", &bytes_d1, opts, &[], lib, &setup).unwrap();
     assert_eq!(b1.gds, b2.gds);
@@ -630,6 +630,12 @@ fn onnx_causal_rev_attention_compiles_to_clean_gf180_gdsii_and_asta() {
         .with_input_range(-2, 2);
     let (p_ex, b_ex) = compile_onnx("attn_ex5", &exact_bytes, ex_ok, &[], lib, &setup).unwrap();
     assert_eq!(b_ex.arithmetic, "exact_bounded_input");
+    assert_eq!(b_ex.input_range, Some((-2, 2)));
+    assert!(
+        b_ex.to_json().contains("\"input_range\": [-2, 2]"),
+        "{}",
+        b_ex.to_json()
+    );
     assert_clean_signoff(&b_ex);
     for (x0, x1) in [(-2i32, 2i32), (2, 2), (-2, -2), (0, 2)] {
         let mut st_ex = vec![0u32; p_ex.vars.len()];
@@ -659,7 +665,7 @@ fn onnx_causal_rev_attention_compiles_to_clean_gf180_gdsii_and_asta() {
         if width == 4 {
             let direct = synthesize_module(&mc, width, &p_c.zero_indices()).unwrap();
             let direct_net = lower_rev_circuit_r4lal(&direct, "d2_csd_dir").unwrap();
-            assert!(nc.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops);
+            assert!(nc.metrics.raw_staged_ops <= direct_net.metrics.useful_logic_ops);
         }
         let mut st = vec![0u32; p_c.vars.len()];
         st[..4].copy_from_slice(&[2, 1, 3, (1u32 << width) - 2]);
@@ -691,7 +697,7 @@ fn onnx_complete_rev_transformer_block_gdsii_and_cli_zero_shim_parity() {
     let (m, staged) = lower_rc_source_r4lal("rev_xformer_w158_b4", &prog.source, 4, &zero).unwrap();
     let direct = synthesize_module(&m, 4, &prog.zero_indices()).unwrap();
     let direct_net = lower_rev_circuit_r4lal(&direct, "rev_xformer_w158_b4").unwrap();
-    assert!(staged.metrics.useful_logic_ops <= direct_net.metrics.useful_logic_ops);
+    assert!(staged.metrics.raw_staged_ops <= direct_net.metrics.useful_logic_ops);
 
     for sample in [[3u32, 14, 1, 2], [1, 2, 3, 4], [15, 0, 5, 13]] {
         let mut st = vec![0u32; prog.vars.len()];
@@ -727,7 +733,7 @@ fn onnx_complete_rev_transformer_block_gdsii_and_cli_zero_shim_parity() {
     assert!(nc.metrics.transistor_count < nm.metrics.transistor_count);
     let direct_d2 = synthesize_module(&mc, 4, &p_c.zero_indices()).unwrap();
     let direct_d2_net = lower_rev_circuit_r4lal(&direct_d2, "xf_d2_dir").unwrap();
-    assert!(nc.metrics.useful_logic_ops <= direct_d2_net.metrics.useful_logic_ops);
+    assert!(nc.metrics.raw_staged_ops <= direct_d2_net.metrics.useful_logic_ops);
     let mut st2 = vec![0u32; p_c.vars.len()];
     st2[..8].copy_from_slice(&[3, 14, 1, 2, 15, 4, 2, 13]);
     let g2 = nc.simulate(&st2).unwrap();
@@ -796,4 +802,53 @@ fn onnx_complete_rev_transformer_block_gdsii_and_cli_zero_shim_parity() {
         let b = std::fs::read(out_rc.join(format!("rev_xformer.{ext}"))).unwrap();
         assert_eq!(a, b, "zero-shim mismatch on .{ext}");
     }
+
+    let bad_cli = Command::new(bin)
+        .args([
+            onnx_path.to_str().unwrap(),
+            "--width",
+            "4",
+            "--input-range",
+            "-2:2",
+            "--modular-wrap",
+            "--out",
+            dir.0.join("bad_out").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_cli.status.success());
+    let bad_stderr = String::from_utf8_lossy(&bad_cli.stderr);
+    assert!(
+        bad_stderr.contains("--input-range") && bad_stderr.contains("--modular-wrap"),
+        "expected conflicting-flag CLI error, got: {bad_stderr}"
+    );
+
+    let ex_path = dir.0.join("attn_ex5.onnx");
+    let ex_out = dir.0.join("ex_out");
+    std::fs::write(&ex_path, causal_attn_onnx(1, &[1], &[1], &[1], 1, 0)).unwrap();
+    let run_ex = Command::new(bin)
+        .args([
+            ex_path.to_str().unwrap(),
+            "--width",
+            "5",
+            "--onnx-target",
+            "rev-attention",
+            "--input-range",
+            "-2:2",
+            "--out",
+            ex_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run_ex.status.success(),
+        "bounded exact CLI failed: {}",
+        String::from_utf8_lossy(&run_ex.stderr)
+    );
+    let ex_report = std::fs::read_to_string(ex_out.join("attn_ex5.report.json")).unwrap();
+    assert!(
+        ex_report.contains("\"arithmetic\": \"exact_bounded_input\"")
+            && ex_report.contains("\"input_range\": [-2, 2]"),
+        "{ex_report}"
+    );
 }

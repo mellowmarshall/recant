@@ -3,9 +3,10 @@
 use crate::ImportError;
 use crate::graph::QParams;
 use crate::linear::{LinearLayer, check_no_attrs};
-use crate::parse_attention_qdq::{ValKind, scalar_factor, to_float};
+use crate::parse_attention_qdq::{ValKind, to_float};
 use crate::proto::Node;
 use crate::qparams::{Matcher, attr, label, output, refuse};
+use crate::silicon_scale::check_split_schema;
 use crate::tensor::{BOOL, INT8, INT64};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,23 +29,6 @@ pub(crate) struct AttnBranch<'g> {
     pub(crate) layout: HeadLayout,
     pub(crate) values: Vec<(&'g str, ValKind)>,
     pub(crate) role: usize,
-}
-
-pub(crate) fn exact_pow2_shift(ratio: f64) -> Option<u8> {
-    if !(ratio.is_finite() && ratio >= 1.0) {
-        return None;
-    }
-    let bits = ratio.to_bits();
-    let frac = bits & ((1u64 << 52) - 1);
-    if frac != 0 {
-        return None;
-    }
-    let exp = ((bits >> 52) & 0x7ff) as i32 - 1023;
-    if (0..=30).contains(&exp) {
-        Some(exp as u8)
-    } else {
-        None
-    }
 }
 
 pub(crate) fn follows(mt: &Matcher<'_>, v: &str, op: &str) -> bool {
@@ -282,6 +266,7 @@ pub(crate) fn reshape_tensor<'g>(
 fn check_head_split(
     mt: &Matcher<'_>,
     n: &Node,
+    opset: i64,
     rank: usize,
     d: usize,
 ) -> Result<usize, ImportError> {
@@ -289,22 +274,9 @@ fn check_head_split(
     if h == 0 || !d.is_multiple_of(h) {
         return refuse("invalid attention head count".into());
     }
-    let mut axis = None;
-    for a in &n.attrs {
-        match a.name.as_str() {
-            "axis" => axis = a.i,
-            "num_outputs" if a.i == Some(h as i64) && n.inputs.len() == 1 => {}
-            _ => return Err(attr(n, &a.name, "unexpected head Split attribute")),
-        }
-    }
-    if axis != Some(-1) && axis != Some((rank - 1) as i64) {
-        return Err(attr(n, "axis", "head Split must split the feature axis"));
-    }
-    if let Some(name) = n.inputs.get(1).filter(|s| !s.is_empty()) {
-        let t = mt.init(name)?;
-        if t.dtype != INT64 || t.dims != [h as i64] || t.ints()? != vec![(d / h) as i64; h] {
-            return refuse("expected equal head widths in Split".into());
-        }
+    let sizes = check_split_schema(mt.g, n, opset, rank, d, None)?;
+    if sizes != vec![d / h; h] {
+        return refuse("expected equal head widths in Split".into());
     }
     Ok(h)
 }
@@ -312,7 +284,7 @@ fn check_head_split(
 pub(crate) fn parse_branch<'g>(
     mt: &mut Matcher<'g>,
     (layer, v_q, q): &(LinearLayer, &'g str, QParams),
-    (rank, s): (usize, usize),
+    (opset, rank, s): (i64, usize, usize),
 ) -> Result<AttnBranch<'g>, ImportError> {
     let d = layer.n;
     let (v, kind) = if follows(mt, v_q, "DequantizeLinear") {
@@ -324,7 +296,7 @@ pub(crate) fn parse_branch<'g>(
     let mut key_transposed = false;
     let (layout, mut vals) = if follows(mt, v, "Split") {
         let split = read_op(mt, v, "Split")?;
-        let h = check_head_split(mt, split, rank, d)?;
+        let h = check_head_split(mt, split, opset, rank, d)?;
         (
             HeadLayout::Split(h),
             split.outputs.iter().map(|o| (o.as_str(), kind)).collect(),
@@ -431,63 +403,4 @@ pub(crate) fn parse_branch<'g>(
         values: vals,
         role: role.ok_or_else(|| ImportError::Graph("no attention heads".into()))?,
     })
-}
-
-pub(crate) type FloatShift<'g> = (&'g str, f64, Option<(u8, bool)>);
-
-pub(crate) fn parse_float_shift<'g>(
-    mt: &mut Matcher<'g>,
-    cur: &'g str,
-    base_scale: f32,
-) -> Result<FloatShift<'g>, ImportError> {
-    let mut v = cur;
-    let mut div_factor = 1.0f64;
-    let mut saw_scale_op = false;
-    let live = mt.live(v);
-    if let &[idx] = live.as_slice() {
-        let op = mt.g.nodes[idx].op.as_str();
-        if op == "Div" {
-            let n = mt.sole(v)?;
-            check_no_attrs(n)?;
-            if n.inputs[0] != v {
-                return refuse(format!("{}: Div divisor must be input 1", label(n)));
-            }
-            div_factor = f64::from(scalar_factor(mt, &n.inputs[1])?);
-            v = output(n)?;
-            saw_scale_op = true;
-        } else if op == "Mul" {
-            let other_name = mt.g.nodes[idx]
-                .inputs
-                .iter()
-                .find(|s| s.as_str() != v)
-                .cloned()
-                .unwrap_or_default();
-            if let Ok(t) = mt.init(&other_name)
-                && (t.dims.is_empty() || t.dims == [1])
-            {
-                let n = mt.sole(v)?;
-                check_no_attrs(n)?;
-                let m = f64::from(scalar_factor(mt, &other_name)?);
-                div_factor = 1.0 / m;
-                v = output(n)?;
-                saw_scale_op = true;
-            }
-        }
-    }
-    if follows(mt, v, "Floor") {
-        let fl = mt.sole(v)?;
-        check_no_attrs(fl)?;
-        let ratio = div_factor / f64::from(base_scale);
-        let shift = exact_pow2_shift(ratio).ok_or_else(|| {
-            ImportError::Graph(format!(
-                "{}: Floor scale ratio {ratio} is not an exact power of two",
-                label(fl)
-            ))
-        })?;
-        return Ok((output(fl)?, 1.0, Some((shift, true))));
-    }
-    if saw_scale_op {
-        return Ok((v, f64::from(base_scale) / div_factor, None));
-    }
-    Ok((v, f64::from(base_scale), None))
 }

@@ -12,12 +12,12 @@ use crate::revnet::{self, RevNet};
 use crate::silicon_attn::{SiliconRevAttention, SiliconRevTransformer};
 use crate::silicon_attn_emit;
 use crate::silicon_attn_parse;
-use crate::silicon_check::validate_silicon_model;
 use crate::silicon_emit;
 use crate::silicon_eval::{eval_program_dir, width_mask};
 use crate::silicon_revnet;
 use crate::silicon_transformer_emit;
 use crate::silicon_transformer_parse;
+use crate::silicon_validate::validate_silicon_model;
 
 pub use crate::silicon_attn::{eval_rev_attention_modular, eval_rev_transformer_modular};
 pub use crate::silicon_eval::eval_chain_modular;

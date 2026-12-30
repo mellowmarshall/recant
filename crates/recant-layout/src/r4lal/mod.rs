@@ -17,6 +17,7 @@ mod lane_order;
 pub mod library;
 mod lvs;
 mod maze;
+mod maze_draw;
 mod place;
 mod post_spice;
 mod rc;

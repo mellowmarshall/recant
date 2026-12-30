@@ -10,7 +10,8 @@ use crate::qparams::{Matcher, label, output, refuse};
 use crate::silicon_attn::{SiliconRevTransformer, SiliconRevTransformerBlock};
 use crate::silicon_attn_parse::{SILICON_ATTN_OPS, attn_value_shape, parse_attn_subblock};
 use crate::silicon_eval::layer_relu;
-use crate::wellformed::{check_nodes, check_opset};
+use crate::silicon_scale::{exact_f32_div, is_exact_f32_pow2};
+use crate::wellformed::{check_nodes, check_opset, default_opset};
 
 fn unused_readers(mt: &Matcher<'_>, value: &str) -> Vec<usize> {
     mt.users
@@ -100,7 +101,7 @@ fn parse_ffn_branch<'g>(
     target: &str,
     qdq_add: bool,
     (rank, s, d): (usize, usize, usize),
-) -> Result<([crate::linear::LinearLayer; 2], QParams), ImportError> {
+) -> Result<([crate::linear::LinearLayer; 2], QParams, bool, bool), ImportError> {
     let start_idx = unused_readers(mt, src)
         .into_iter()
         .find(|&idx| {
@@ -129,6 +130,8 @@ fn parse_ffn_branch<'g>(
     let mut cur_w = d;
     let mut layers = Vec::new();
     let mut saw_tail_dq = false;
+    let mut ffn_scales_exact_pow2 = is_exact_f32_pow2(src_q.scale);
+    let mut ffn_uses_float = qdq_add;
     loop {
         if cur_v == target {
             break;
@@ -143,16 +146,21 @@ fn parse_ffn_branch<'g>(
         match n.op.as_str() {
             "QLinearMatMul" => {
                 let (l, nv, nq) = match_qlinear_matmul(mt, n, cur_q, s, cur_w)?;
+                ffn_scales_exact_pow2 = ffn_scales_exact_pow2
+                    && is_exact_f32_pow2(nq.scale)
+                    && exact_f32_div(nq.scale, cur_q.scale).is_some();
                 cur_w = l.n;
                 layers.push(l);
                 cur_v = nv;
                 cur_q = nq;
             }
             "DequantizeLinear" => {
+                ffn_uses_float = true;
                 let q = mt.qdq(n)?;
                 if q != cur_q {
                     return refuse(format!("{} params differ from producer", label(n)));
                 }
+                ffn_scales_exact_pow2 = ffn_scales_exact_pow2 && is_exact_f32_pow2(q.scale);
                 let f = output(n)?;
                 if f == target {
                     saw_tail_dq = true;
@@ -160,6 +168,9 @@ fn parse_ffn_branch<'g>(
                 }
                 let next = mt.sole(f)?;
                 let (l, nv, nq) = match_qdq_linear(mt, next, q, rank, s, cur_w)?;
+                ffn_scales_exact_pow2 = ffn_scales_exact_pow2
+                    && is_exact_f32_pow2(nq.scale)
+                    && exact_f32_div(nq.scale, q.scale).is_some();
                 cur_w = l.n;
                 layers.push(l);
                 cur_v = nv;
@@ -193,13 +204,14 @@ fn parse_ffn_branch<'g>(
             up.k, down.n
         ));
     }
-    Ok(([up, down], cur_q))
+    Ok(([up, down], cur_q, ffn_scales_exact_pow2, ffn_uses_float))
 }
 
 pub(crate) fn parse_rev_transformer_block(
     model: &Model,
 ) -> Result<SiliconRevTransformer, ImportError> {
     check_opset(model)?;
+    let opset = default_opset(model);
     let g = &model.graph;
     check_nodes(g, SILICON_ATTN_OPS)?;
     let ([x], [out]) = (g.inputs.as_slice(), g.outputs.as_slice()) else {
@@ -231,7 +243,7 @@ pub(crate) fn parse_rev_transformer_block(
             label(split)
         ));
     }
-    let d = check_split(&mt, split, rank, total_w)?;
+    let d = check_split(&mt, split, opset, rank, total_w)?;
     let mut a = split.outputs[0].as_str();
     let mut b = split.outputs[1].as_str();
     let mut stream_q = head_q;
@@ -257,7 +269,7 @@ pub(crate) fn parse_rev_transformer_block(
             &mut mt,
             b,
             ValKind::Int8(b_q.or(a_q)),
-            (rank, s, d),
+            (opset, rank, s, d),
             Some(target_a),
         )?;
         if attn_out != target_a {
@@ -312,7 +324,7 @@ pub(crate) fn parse_rev_transformer_block(
             .find(|inp| inp.as_str() != b_side)
             .ok_or_else(|| ImportError::Graph("stream b Add adds stream to itself".into()))?
             .as_str();
-        let (ffn, ffn_q) =
+        let (ffn, ffn_q, ffn_scales_exact_pow2, ffn_uses_float) =
             parse_ffn_branch(&mut mt, next_a, cur_stream_q, target_b, b_qdq, (rank, s, d))?;
         if ffn_q != cur_stream_q {
             return refuse(format!(
@@ -320,7 +332,12 @@ pub(crate) fn parse_rev_transformer_block(
             ));
         }
         let next_b = finish_add(&mut mt, add_b_idx, b_qdq, cur_stream_q)?;
-        blocks.push(SiliconRevTransformerBlock { attention, ffn });
+        blocks.push(SiliconRevTransformerBlock {
+            attention,
+            ffn,
+            ffn_scales_exact_pow2: ffn_scales_exact_pow2 && is_exact_f32_pow2(cur_stream_q.scale),
+            ffn_uses_float,
+        });
         a = next_a;
         b = next_b;
     };

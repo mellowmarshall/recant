@@ -360,7 +360,15 @@ pub(crate) fn emit_rev_attention(
     let ws_len = attn_workspace_len(attn);
     let total_vars = in_len + out_len + ws_len;
     check_bounds(attn.layer_count(), total_taps, total_vars)?;
-    check_rev_attention_overflow(attn, width, opts.input_range, opts.overflow, "RevAttention")?;
+    check_rev_attention_overflow(
+        attn,
+        width,
+        opts.input_range,
+        None,
+        opts.lowering,
+        opts.overflow,
+        "RevAttention",
+    )?;
 
     let mut vars = Vec::with_capacity(total_vars);
     for i in 0..in_len {

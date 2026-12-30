@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::gds::GdsCell;
 use crate::r4lal::chains::{Chain, Placement, build_chains, place};
-use crate::r4lal::maze::{Maze, NetReq, Node, draw};
+use crate::r4lal::maze::{Maze, NetReq, Node};
+use crate::r4lal::maze_draw::draw;
 use crate::r4lal::spice_in::FetNet;
 use crate::r4lal::tech::Tech;
 use crate::rules::Layer;

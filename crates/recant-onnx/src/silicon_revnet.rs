@@ -119,7 +119,14 @@ pub(crate) fn emit_revnet(
     }
     let total_vars = total_stream + max_hidden + max_relu_temps;
     check_bounds(total_layers, total_taps, total_vars)?;
-    check_revnet_overflow(net, &branch_offsets, width, opts.input_range, opts.overflow)?;
+    check_revnet_overflow(
+        net,
+        &branch_offsets,
+        width,
+        opts.input_range,
+        opts.lowering,
+        opts.overflow,
+    )?;
 
     let mut vars = Vec::with_capacity(total_vars);
     for i in 0..total_stream {

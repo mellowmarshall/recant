@@ -6,8 +6,9 @@ use crate::linear::{check_no_attrs, match_qdq_linear, match_qlinear_matmul};
 use crate::proto::{Model, Node};
 use crate::qparams::{Matcher, attr, label, output, refuse};
 use crate::revnet::{CouplingFn, RevBlock, RevNet};
-use crate::tensor::{FLOAT, INT8, INT32, INT64};
-use crate::wellformed::{OpSpec, check_nodes, check_opset, value_shape};
+use crate::silicon_scale::check_split_schema;
+use crate::tensor::{FLOAT, INT8, INT32};
+use crate::wellformed::{OpSpec, check_nodes, check_opset, default_opset, value_shape};
 
 const REVNET_OPS: &[OpSpec] = &[
     ("QuantizeLinear", 2, 3, 1, 1),
@@ -24,6 +25,7 @@ const REVNET_OPS: &[OpSpec] = &[
 pub(crate) fn check_split(
     mt: &Matcher<'_>,
     n: &Node,
+    opset: i64,
     rank: usize,
     total_w: usize,
 ) -> Result<usize, ImportError> {
@@ -31,41 +33,12 @@ pub(crate) fn check_split(
         return refuse(format!("{}: RevNet width {total_w} must be even", label(n)));
     }
     let half = total_w / 2;
-    let last_axis = (rank - 1) as i64;
-    let mut axis = 0i64;
-    for a in &n.attrs {
-        match a.name.as_str() {
-            "axis" => {
-                axis =
-                    a.i.ok_or_else(|| attr(n, "axis", "expected integer axis"))?;
-            }
-            "num_outputs" => {
-                if a.i != Some(2) {
-                    return Err(attr(n, "num_outputs", "RevNet Split requires 2 outputs"));
-                }
-            }
-            _ => return Err(attr(n, &a.name, "unsupported Split attribute")),
-        }
-    }
-    let norm = if axis < 0 { axis + rank as i64 } else { axis };
-    if norm != last_axis {
-        return Err(attr(n, "axis", "RevNet Split must split the feature axis"));
-    }
-    if let Some(sp_name) = n.inputs.get(1).filter(|s| !s.is_empty()) {
-        let t = mt.init(sp_name)?;
-        if t.dtype != INT64 || t.dims != [2] {
-            return Err(ImportError::Shape {
-                tensor: t.name.clone(),
-                dims: t.dims.clone(),
-            });
-        }
-        let vals = t.ints()?;
-        if vals != [half as i64, half as i64] {
-            return refuse(format!(
-                "{}: RevNet Split requires equal halves [{half}, {half}]",
-                label(n)
-            ));
-        }
+    let sizes = check_split_schema(mt.g, n, opset, rank, total_w, Some(2))?;
+    if sizes != [half, half] {
+        return refuse(format!(
+            "{}: RevNet Split requires equal halves [{half}, {half}]",
+            label(n)
+        ));
     }
     Ok(half)
 }
@@ -357,7 +330,8 @@ pub(crate) fn parse(model: &Model) -> Result<RevNet, ImportError> {
             label(split)
         ));
     }
-    let d = check_split(&mt, split, rank, total_w)?;
+    let opset = default_opset(model);
+    let d = check_split(&mt, split, opset, rank, total_w)?;
     let mut a = split.outputs[0].as_str();
     let mut b = split.outputs[1].as_str();
     let mut qa = head_q;

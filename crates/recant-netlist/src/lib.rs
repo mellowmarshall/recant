@@ -72,6 +72,7 @@ mod phase_balance_render;
 pub mod physical_spec;
 pub mod prefix;
 pub mod r4lal;
+mod r4lal_cancel;
 pub mod r4lal_emit;
 mod r4lal_eval;
 pub mod r4lal_lower;

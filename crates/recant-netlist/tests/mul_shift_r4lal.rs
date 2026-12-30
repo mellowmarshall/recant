@@ -202,6 +202,20 @@ fn staged_useful_ops_never_exceed_direct_and_wide_scratch_proof_is_sound() {
             staged.metrics.useful_logic_ops,
             direct_net.metrics.useful_logic_ops
         );
+        assert!(
+            staged.metrics.raw_staged_ops >= staged.metrics.useful_logic_ops,
+            "w={width}: raw_staged_ops {} < useful_logic_ops {}",
+            staged.metrics.raw_staged_ops,
+            staged.metrics.useful_logic_ops
+        );
+        if width == 4 {
+            assert!(
+                staged.metrics.raw_staged_ops > direct_net.metrics.useful_logic_ops,
+                "w=4 relu_rc exposes uncapped raw_staged_ops ({}) > direct ({})",
+                staged.metrics.raw_staged_ops,
+                direct_net.metrics.useful_logic_ops
+            );
+        }
         if width == 8 {
             let mut dirty_circ = direct.clone();
             if dirty_circ.scratch_bits == 0 {
@@ -319,6 +333,7 @@ fn fast_useful_logic_ops_matches_quadratic_reference_over_random_circuits() {
     }
     fn same_inv(a: RevGate, b: RevGate) -> bool {
         match (a, b) {
+            (RevGate::Not { target: t1 }, RevGate::Not { target: t2 }) => t1 == t2,
             (RevGate::Swap { a: a1, b: b1 }, RevGate::Swap { a: a2, b: b2 }) => {
                 (a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)
             }
@@ -360,20 +375,24 @@ fn fast_useful_logic_ops_matches_quadratic_reference_over_random_circuits() {
         }
     }
     fn ref_useful(gates: &[RevGate]) -> u64 {
-        let mut cur: Vec<RevGate> = gates
-            .iter()
-            .copied()
-            .filter(|g| !matches!(g, RevGate::Not { .. }))
-            .collect();
+        let mut cur: Vec<RevGate> = gates.to_vec();
         loop {
             let mut next: Vec<RevGate> = Vec::with_capacity(cur.len());
             let mut changed = false;
-            for g in cur {
+            let push_or_cancel = |next: &mut Vec<RevGate>, g: RevGate, changed: &mut bool| {
                 let mut pos = None;
+                let mut ctrl_flips = 0usize;
                 for i in (0..next.len()).rev() {
                     if same_inv(next[i], g) {
                         pos = Some(i);
                         break;
+                    }
+                    if let (RevGate::Not { target: nt }, RevGate::Cnot { control, .. }) =
+                        (next[i], g)
+                        && nt == control
+                    {
+                        ctrl_flips += 1;
+                        continue;
                     }
                     if !commute(next[i], g) {
                         break;
@@ -381,10 +400,33 @@ fn fast_useful_logic_ops_matches_quadratic_reference_over_random_circuits() {
                 }
                 if let Some(i) = pos {
                     next.remove(i);
-                    changed = true;
+                    *changed = true;
+                    if let RevGate::Cnot { target, .. } = g
+                        && ctrl_flips % 2 == 1
+                    {
+                        let flip = RevGate::Not { target };
+                        let mut fpos = None;
+                        for j in (0..next.len()).rev() {
+                            if same_inv(next[j], flip) {
+                                fpos = Some(j);
+                                break;
+                            }
+                            if !commute(next[j], flip) {
+                                break;
+                            }
+                        }
+                        if let Some(j) = fpos {
+                            next.remove(j);
+                        } else {
+                            next.push(flip);
+                        }
+                    }
                 } else {
                     next.push(g);
                 }
+            };
+            for g in cur {
+                push_or_cancel(&mut next, g, &mut changed);
             }
             cur = next;
             if !changed {
@@ -392,9 +434,59 @@ fn fast_useful_logic_ops_matches_quadratic_reference_over_random_circuits() {
             }
         }
         cur.into_iter()
-            .filter(|g| !matches!(g, RevGate::Swap { .. } | RevGate::OeoAbsorb { .. }))
+            .filter(|g| {
+                !matches!(
+                    g,
+                    RevGate::Not { .. } | RevGate::Swap { .. } | RevGate::OeoAbsorb { .. }
+                )
+            })
             .count() as u64
     }
+
+    let (_, astra_net) = lower_rc_source_r4lal(
+        "astra_polarity",
+        "a b t\n\nprocedure main\n  t ^= a & b;\n  a ^= 1;\n  t ^= a & b\n",
+        1,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(astra_net.metrics.useful_logic_ops, 2);
+    assert_eq!(
+        astra_net.simulate(&[0, 1, 0]).unwrap(),
+        vec![1, 1, 1],
+        "t ^= a & b; a ^= 1; t ^= a & b computes t ^= b (non-identity)"
+    );
+
+    let indirect = RevCircuit::from_gates(
+        vec!["x".into()],
+        4,
+        vec![],
+        0,
+        vec![
+            RevGate::Toffoli {
+                control1: 1,
+                control2: 2,
+                target: 3,
+            },
+            RevGate::Cnot {
+                control: 0,
+                target: 1,
+            },
+            RevGate::Not { target: 0 },
+            RevGate::Cnot {
+                control: 0,
+                target: 1,
+            },
+            RevGate::Toffoli {
+                control1: 1,
+                control2: 2,
+                target: 3,
+            },
+        ],
+    )
+    .unwrap();
+    let indirect_net = lower_rev_circuit_r4lal(&indirect, "indirect").unwrap();
+    assert_eq!(indirect_net.metrics.useful_logic_ops, 2);
 
     let mut rng = 0x5eed_cafe_1234_5678u64;
     let mut next_u = || {

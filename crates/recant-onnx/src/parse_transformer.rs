@@ -11,7 +11,7 @@ use crate::parse_revnet::{check_concat, check_split};
 use crate::proto::Model;
 use crate::qparams::{Matcher, output, refuse};
 use crate::rev_transformer::{Block, MAX_BLOCKS, RevTransformer};
-use crate::wellformed::{check_nodes, check_opset, value_shape};
+use crate::wellformed::{check_nodes, check_opset, default_opset, value_shape};
 
 fn norm_edge<'g>(
     mt: &mut Matcher<'g>,
@@ -76,7 +76,8 @@ pub(crate) fn parse(m: &Model) -> Result<RevTransformer, ImportError> {
         return refuse("expected two streams".into());
     };
     let (mut a, mut b) = (a.as_str(), b.as_str());
-    let d = check_split(&mt, split, r, w)?;
+    let opset = default_opset(m);
+    let d = check_split(&mt, split, opset, r, w)?;
     let dims = (r, s, d);
     let mut blocks = Vec::new();
     loop {

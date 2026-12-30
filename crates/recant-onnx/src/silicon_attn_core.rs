@@ -6,8 +6,9 @@ use crate::linear::{LinearLayer, LinearRequant, check_no_attrs};
 use crate::parse_attention_qdq::{ValKind, check_q_match, ensure_float, require_int8, to_float};
 use crate::proto::Node;
 use crate::qparams::{Matcher, attr, bias_dense, label, output, refuse, weights};
-use crate::silicon_attn_heads::{
-    exact_pow2_shift, follows, parse_float_shift, read_op, try_causal_mask,
+use crate::silicon_attn_heads::{follows, read_op, try_causal_mask};
+use crate::silicon_scale::{
+    exact_f32_div, exact_f32_mul, exact_pow2_shift, is_exact_f32_pow2, parse_float_shift,
 };
 use crate::tensor::{INT8, INT32};
 
@@ -22,6 +23,8 @@ pub(crate) struct CoreResult<'g> {
     pub(crate) score_quant_zp: Option<i32>,
     pub(crate) ctx_quantized: bool,
     pub(crate) ctx_zp: i32,
+    pub(crate) exact_pow2_scales: bool,
+    pub(crate) uses_float: bool,
 }
 
 pub(crate) fn parse_core_head<'g>(
@@ -33,49 +36,66 @@ pub(crate) fn parse_core_head<'g>(
 ) -> Result<CoreResult<'g>, ImportError> {
     let qk_mm = mt.sole(q_v)?;
     check_no_attrs(qk_mm)?;
-    let (mut cur, is_float, cur_scale, scores_quantized_i8) = match qk_mm.op.as_str() {
-        "MatMul" => {
-            let (q_f, qp) = ensure_float(mt, q_v, q_kind)?;
-            let (k_f, kp) = ensure_float(mt, k_v, k_kind)?;
-            if qk_mm.inputs.as_slice() != [q_f, k_f] {
-                return refuse(format!("{} must multiply Q and K^T", label(qk_mm)));
+    let (mut cur, is_float, cur_scale, scores_quantized_i8, mut exact_pow2_scales, mut uses_float) =
+        match qk_mm.op.as_str() {
+            "MatMul" => {
+                let (q_f, qp) = ensure_float(mt, q_v, q_kind)?;
+                let (k_f, kp) = ensure_float(mt, k_v, k_kind)?;
+                if qk_mm.inputs.as_slice() != [q_f, k_f] {
+                    return refuse(format!("{} must multiply Q and K^T", label(qk_mm)));
+                }
+                let ok_sc = exact_f32_mul(qp.scale, kp.scale).is_some();
+                (
+                    output(qk_mm)?,
+                    true,
+                    qp.scale * kp.scale,
+                    false,
+                    ok_sc,
+                    true,
+                )
             }
-            (output(qk_mm)?, true, qp.scale * kp.scale, false)
-        }
-        "QLinearMatMul" => {
-            let q_exp = require_int8(q_v, q_kind)?;
-            let k_exp = require_int8(k_v, k_kind)?;
-            let (qa, qb, qy) = (
-                mt.qdq_at(qk_mm, 1)?,
-                mt.qdq_at(qk_mm, 4)?,
-                mt.qdq_at(qk_mm, 6)?,
-            );
-            check_q_match(qk_mm, qa, q_exp, "Q")?;
-            check_q_match(qk_mm, qb, k_exp, "K")?;
-            if qk_mm.inputs[0] != q_v || qk_mm.inputs[3] != k_v {
-                return refuse(format!("{} must multiply Q and K^T", label(qk_mm)));
+            "QLinearMatMul" => {
+                let q_exp = require_int8(q_v, q_kind)?;
+                let k_exp = require_int8(k_v, k_kind)?;
+                let (qa, qb, qy) = (
+                    mt.qdq_at(qk_mm, 1)?,
+                    mt.qdq_at(qk_mm, 4)?,
+                    mt.qdq_at(qk_mm, 6)?,
+                );
+                check_q_match(qk_mm, qa, q_exp, "Q")?;
+                check_q_match(qk_mm, qb, k_exp, "K")?;
+                if qk_mm.inputs[0] != q_v || qk_mm.inputs[3] != k_v {
+                    return refuse(format!("{} must multiply Q and K^T", label(qk_mm)));
+                }
+                if qy.zero != 0 || qy.scale.to_bits() != (qa.scale * qb.scale).to_bits() {
+                    return refuse(format!(
+                        "{}: QLinearMatMul Q*K^T requires zero_point=0 and unit scale s_q*s_k",
+                        label(qk_mm)
+                    ));
+                }
+                let ok_sc = exact_f32_mul(qa.scale, qb.scale).is_some();
+                let out = output(qk_mm)?;
+                if follows(mt, out, "DequantizeLinear") {
+                    let (f, fq) = to_float(mt, out, ValKind::Int8(Some(qy)))?;
+                    (
+                        f,
+                        true,
+                        fq.scale,
+                        true,
+                        ok_sc && is_exact_f32_pow2(fq.scale),
+                        true,
+                    )
+                } else {
+                    (out, false, qy.scale, true, ok_sc, false)
+                }
             }
-            if qy.zero != 0 || qy.scale.to_bits() != (qa.scale * qb.scale).to_bits() {
+            _ => {
                 return refuse(format!(
-                    "{}: QLinearMatMul Q*K^T requires zero_point=0 and unit scale s_q*s_k",
+                    "expected MatMul or QLinearMatMul for Q*K^T, got {}",
                     label(qk_mm)
                 ));
             }
-            let out = output(qk_mm)?;
-            if follows(mt, out, "DequantizeLinear") {
-                let (f, fq) = to_float(mt, out, ValKind::Int8(Some(qy)))?;
-                (f, true, fq.scale, true)
-            } else {
-                (out, false, qy.scale, true)
-            }
-        }
-        _ => {
-            return refuse(format!(
-                "expected MatMul or QLinearMatMul for Q*K^T, got {}",
-                label(qk_mm)
-            ));
-        }
-    };
+        };
 
     let mut causal = false;
     if let Some(masked) = try_causal_mask(mt, cur, is_float, s, score_rank, h_batch)? {
@@ -125,6 +145,8 @@ pub(crate) fn parse_core_head<'g>(
                 if dq_q.zero != 0 {
                     return refuse("INT8 score DequantizeLinear requires zero_point 0".into());
                 }
+                exact_pow2_scales = exact_pow2_scales && is_exact_f32_pow2(dq_q.scale);
+                uses_float = true;
                 (
                     output(dq)?,
                     ValKind::Float(Some(dq_q)),
@@ -138,16 +160,17 @@ pub(crate) fn parse_core_head<'g>(
             }
         } else {
             let orig_scale = cur_scale;
-            let (v_after, eff_scale, floored) = parse_float_shift(mt, cur, orig_scale)?;
-            cur = v_after;
-            let mut shift = floored.map_or(0, |p| p.0);
-            let mut exact_fl = floored.is_some();
-            let mut s_a = eff_scale as f32;
+            let fs = parse_float_shift(mt, cur, orig_scale)?;
+            cur = fs.val;
+            exact_pow2_scales = exact_pow2_scales && fs.exact_pow2;
+            let mut shift = fs.floored.map_or(0, |p| p.0);
+            let mut exact_fl = fs.floored.is_some();
+            let mut s_a = fs.eff_scale as f32;
             let mut s_zp = None;
             if follows(mt, cur, "QuantizeLinear") {
                 let qn = mt.sole(cur)?;
                 let qp = mt.qdq(qn)?;
-                if floored.is_some() {
+                if fs.floored.is_some() {
                     if qp.scale.to_bits() != 1.0f32.to_bits() {
                         return refuse(format!(
                             "{}: QuantizeLinear after Floor must have unit scale 1.0, got {}",
@@ -156,7 +179,7 @@ pub(crate) fn parse_core_head<'g>(
                         ));
                     }
                 } else {
-                    let ratio = f64::from(qp.scale) / eff_scale;
+                    let ratio = f64::from(qp.scale) / fs.eff_scale;
                     shift = exact_pow2_shift(ratio).ok_or_else(|| {
                         ImportError::Graph(format!(
                             "{}: attention score scale ratio {ratio} is not an exact power of two",
@@ -164,18 +187,22 @@ pub(crate) fn parse_core_head<'g>(
                         ))
                     })?;
                     exact_fl = shift == 0;
+                    exact_pow2_scales =
+                        exact_pow2_scales && exact_f32_div(qp.scale, fs.eff_scale as f32).is_some();
                 }
+                exact_pow2_scales = exact_pow2_scales && is_exact_f32_pow2(qp.scale);
                 s_zp = Some(qp.zero);
                 s_a = qp.scale;
                 let aq = output(qn)?;
                 if follows(mt, aq, "DequantizeLinear") {
                     let (af, dq) = to_float(mt, aq, ValKind::Int8(Some(qp)))?;
+                    exact_pow2_scales = exact_pow2_scales && is_exact_f32_pow2(dq.scale);
                     (af, ValKind::Float(Some(dq)), shift, exact_fl, s_zp, s_a)
                 } else {
                     (aq, ValKind::Int8(Some(qp)), shift, exact_fl, s_zp, s_a)
                 }
             } else {
-                if floored.is_none() && (eff_scale - f64::from(orig_scale)).abs() > 0.0 {
+                if fs.floored.is_none() && (fs.eff_scale - f64::from(orig_scale)).abs() > 0.0 {
                     return refuse(
                         "float score Div/Mul without Floor or QuantizeLinear is not an integer right-shift"
                             .into(),
@@ -200,6 +227,8 @@ pub(crate) fn parse_core_head<'g>(
             if av_mm.inputs.as_slice() != [attn_v, v_f] {
                 return refuse(format!("{} must multiply attn and V", label(av_mm)));
             }
+            exact_pow2_scales = exact_pow2_scales && exact_f32_mul(attn_scale, vp.scale).is_some();
+            uses_float = true;
             Ok(CoreResult {
                 ctx_v: output(av_mm)?,
                 ctx_kind: ValKind::Float(None),
@@ -211,6 +240,8 @@ pub(crate) fn parse_core_head<'g>(
                 score_quant_zp,
                 ctx_quantized: false,
                 ctx_zp: 0,
+                exact_pow2_scales,
+                uses_float,
             })
         }
         "QLinearMatMul" => {
@@ -241,6 +272,7 @@ pub(crate) fn parse_core_head<'g>(
                     label(av_mm)
                 ));
             }
+            exact_pow2_scales = exact_pow2_scales && exact_f32_mul(qa.scale, qb.scale).is_some();
             Ok(CoreResult {
                 ctx_v: output(av_mm)?,
                 ctx_kind: ValKind::Int8(Some(qy)),
@@ -252,6 +284,8 @@ pub(crate) fn parse_core_head<'g>(
                 score_quant_zp,
                 ctx_quantized: true,
                 ctx_zp: qy.zero,
+                exact_pow2_scales,
+                uses_float,
             })
         }
         _ => refuse(format!(
@@ -261,12 +295,21 @@ pub(crate) fn parse_core_head<'g>(
     }
 }
 
+pub(crate) struct WoMatch<'g> {
+    pub(crate) layer: LinearLayer,
+    pub(crate) out_v: &'g str,
+    pub(crate) out_q: QParams,
+    pub(crate) out_shift: u8,
+    pub(crate) exact_floor: bool,
+    pub(crate) exact_pow2_scales: bool,
+}
+
 pub(crate) fn match_wo_with_optional_shift<'g>(
     mt: &mut Matcher<'g>,
     n: &'g Node,
     a: QParams,
     (rank, s, d_v): (usize, usize, usize),
-) -> Result<(LinearLayer, &'g str, QParams, u8, bool), ImportError> {
+) -> Result<WoMatch<'g>, ImportError> {
     let (mut v, rows, out_n, k, w_q, b) = match n.op.as_str() {
         "Gemm" => {
             if rank != 2 {
@@ -359,11 +402,12 @@ pub(crate) fn match_wo_with_optional_shift<'g>(
         None => vec![0; out_n],
     };
     let raw_scale = a.scale * w_q.scale;
-    let (v_after, eff_scale, floored) = parse_float_shift(mt, v, raw_scale)?;
-    v = v_after;
+    let fs = parse_float_shift(mt, v, raw_scale)?;
+    v = fs.val;
+    let mut exact_pow2_scales = exact_f32_mul(a.scale, w_q.scale).is_some() && fs.exact_pow2;
     let q = read_op(mt, v, "QuantizeLinear")?;
     let y = mt.qdq(q)?;
-    let (out_shift, exact_fl) = if let Some((sh, fl)) = floored {
+    let (out_shift, exact_fl) = if let Some((sh, fl)) = fs.floored {
         if y.scale.to_bits() != 1.0f32.to_bits() {
             return refuse(format!(
                 "{}: QuantizeLinear after Wo Floor requires scale 1.0",
@@ -372,15 +416,18 @@ pub(crate) fn match_wo_with_optional_shift<'g>(
         }
         (sh, fl)
     } else {
-        let ratio = f64::from(y.scale) / eff_scale;
+        let ratio = f64::from(y.scale) / fs.eff_scale;
         let sh = exact_pow2_shift(ratio).ok_or_else(|| {
             ImportError::Graph(format!(
                 "{}: Wo requant scale ratio {ratio} is not an exact power of two",
                 label(q)
             ))
         })?;
+        exact_pow2_scales =
+            exact_pow2_scales && exact_f32_div(y.scale, fs.eff_scale as f32).is_some();
         (sh, sh == 0)
     };
+    exact_pow2_scales = exact_pow2_scales && is_exact_f32_pow2(y.scale);
     let layer = LinearLayer {
         w: rows,
         n: out_n,
@@ -395,5 +442,12 @@ pub(crate) fn match_wo_with_optional_shift<'g>(
             relu: false,
         },
     };
-    Ok((layer, output(q)?, y, out_shift, exact_fl))
+    Ok(WoMatch {
+        layer,
+        out_v: output(q)?,
+        out_q: y,
+        out_shift,
+        exact_floor: exact_fl,
+        exact_pow2_scales,
+    })
 }

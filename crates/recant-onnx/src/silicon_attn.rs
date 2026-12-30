@@ -45,6 +45,10 @@ pub struct SiliconRevAttention {
     pub out_shift: u8,
     #[doc = "True when ONNX semantics for `out_shift` use exact floor division."]
     pub out_shift_exact_floor: bool,
+    #[doc = "True when every contributing float32 scale and intermediate scale product/quotient is an exact normal positive power of two."]
+    pub float_scales_exact_pow2: bool,
+    #[doc = "True when the attention block executes any projection, bilinear matmul, or shift in float32."]
+    pub uses_float_path: bool,
     #[doc = "Query projection `W_Q` (`d_in -> d_qk`)."]
     pub wq: LinearLayer,
     #[doc = "Key projection `W_K` (`d_in -> d_qk`)."]
@@ -83,6 +87,10 @@ pub struct SiliconRevTransformerBlock {
     pub attention: SiliconRevAttention,
     #[doc = "Stream-2 two-layer feed-forward update (`ffn[0]` with ReLU, `ffn[1]` linear) applied to updated stream 1."]
     pub ffn: [LinearLayer; 2],
+    #[doc = "True when every contributing float32 scale in the FFN branch is an exact normal positive power of two."]
+    pub ffn_scales_exact_pow2: bool,
+    #[doc = "True when the FFN branch executes in float32 QDQ."]
+    pub ffn_uses_float: bool,
 }
 
 #[doc = "A stack of pure-register two-stream reversible Transformer blocks over `[seq_len, 2 * stream_width]`."]

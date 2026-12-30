@@ -124,6 +124,8 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_sustainer_and_solid_plane() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -148,6 +150,8 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_sustainer_and_solid_plane() {
         &[
             "--asta-json",
             "-",
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -201,6 +205,8 @@ fn silicon_codesign_cli_help_real_asta_file_stdin_sustainer_and_solid_plane() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "200",
             "--freq-mhz",
@@ -260,7 +266,14 @@ fn silicon_codesign_cli_rejects_fifo_symlink_to_fifo_directory_and_oversize() {
 
     for path in [&fifo, &link, &root.to_path_buf()] {
         let out = cli(root)
-            .args(["--asta-json", path.to_str().unwrap(), "--gm-start-ms", "80"])
+            .args([
+                "--asta-json",
+                path.to_str().unwrap(),
+                "--ref-freq-mhz",
+                "1",
+                "--gm-start-ms",
+                "80",
+            ])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1));
@@ -277,7 +290,14 @@ fn silicon_codesign_cli_rejects_fifo_symlink_to_fifo_directory_and_oversize() {
     let big_bytes = vec![b' '; (4 * 1024 * 1024) + 16];
     fs::write(&big, &big_bytes).unwrap();
     let out_big = cli(root)
-        .args(["--asta-json", big.to_str().unwrap(), "--gm-start-ms", "80"])
+        .args([
+            "--asta-json",
+            big.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
+            "--gm-start-ms",
+            "80",
+        ])
         .output()
         .unwrap();
     assert_eq!(out_big.status.code(), Some(1));
@@ -286,7 +306,14 @@ fn silicon_codesign_cli_rejects_fifo_symlink_to_fifo_directory_and_oversize() {
     let big_str = String::from_utf8(big_bytes).unwrap();
     let (_, err_stdin) = run_stdin(
         root,
-        &["--asta-json", "-", "--gm-start-ms", "80"],
+        &[
+            "--asta-json",
+            "-",
+            "--ref-freq-mhz",
+            "1",
+            "--gm-start-ms",
+            "80",
+        ],
         &big_str,
         false,
     );
@@ -301,8 +328,29 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
     let asta_file = root.join("valid.asta.json");
     fs::write(&asta_file, &raw).unwrap();
 
+    let missing_ref = cli(root)
+        .args([
+            "--asta-json",
+            asta_file.to_str().unwrap(),
+            "--gm-start-ms",
+            "80",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing_ref.status.code(), Some(1));
+    assert!(
+        String::from_utf8(missing_ref.stderr)
+            .unwrap()
+            .contains("--ref-freq-mhz")
+    );
+
     let missing_gm = cli(root)
-        .args(["--asta-json", asta_file.to_str().unwrap()])
+        .args([
+            "--asta-json",
+            asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
+        ])
         .output()
         .unwrap();
     assert_eq!(missing_gm.status.code(), Some(1));
@@ -316,6 +364,8 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
         &[
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--height-um",
@@ -324,6 +374,8 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
         &[
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--plane",
@@ -346,6 +398,8 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
             .args([
                 "--asta-json",
                 asta_file.to_str().unwrap(),
+                "--ref-freq-mhz",
+                "1",
                 "--gm-start-ms",
                 "80",
                 "--v-swing-v",
@@ -359,6 +413,8 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--v-swing-v",
@@ -368,28 +424,58 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
         .unwrap();
     let err_v = String::from_utf8(mismatch_v.stderr).unwrap();
     assert!(
-        err_v.contains("V_ref") && err_v.contains("nonlinear"),
+        err_v.contains("V_ref") && err_v.contains("differs"),
         "{err_v}"
     );
 
-    for bad_hz in [500_000.0, 1_300_000.0] {
-        let custom_asta = real_asta_json_at(Some(bad_hz));
-        let (_, err_f) = run_stdin(
-            root,
-            &["--asta-json", "-", "--gm-start-ms", "80", "--freq-mhz", "1"],
-            &custom_asta,
-            false,
-        );
-        assert!(
-            err_f.contains("implied characterization frequency"),
-            "{bad_hz}: {err_f}"
-        );
-    }
+    let custom_500k = real_asta_json_at(Some(500_000.0));
+    let (_, err_f) = run_stdin(
+        root,
+        &[
+            "--asta-json",
+            "-",
+            "--ref-freq-mhz",
+            "1",
+            "--gm-start-ms",
+            "80",
+            "--freq-mhz",
+            "1",
+        ],
+        &custom_500k,
+        false,
+    );
+    assert!(err_f.contains("incompatible"), "{err_f}");
+
+    let (ok_500k, _) = run_stdin(
+        root,
+        &[
+            "--asta-json",
+            "-",
+            "--ref-freq-mhz",
+            "0.5",
+            "--gm-start-ms",
+            "80",
+            "--freq-mhz",
+            "1",
+            "--family",
+            "air",
+        ],
+        &custom_500k,
+        true,
+    );
+    assert_eq!(ok_500k.unwrap()["macro"]["f_ref_hz"], 500_000);
 
     let dup_raw = raw.replacen("\"passed\":true", "\"passed\":false,\"passed\":true", 1);
     let (_, err_dup) = run_stdin(
         root,
-        &["--asta-json", "-", "--gm-start-ms", "80"],
+        &[
+            "--asta-json",
+            "-",
+            "--ref-freq-mhz",
+            "1",
+            "--gm-start-ms",
+            "80",
+        ],
         &dup_raw,
         false,
     );
@@ -399,7 +485,14 @@ fn silicon_codesign_cli_rejects_malformed_non_nominal_f_ref_and_v_swing_mismatch
     v["passed"] = json!(false);
     let (_, err_pass) = run_stdin(
         root,
-        &["--asta-json", "-", "--gm-start-ms", "80"],
+        &[
+            "--asta-json",
+            "-",
+            "--ref-freq-mhz",
+            "1",
+            "--gm-start-ms",
+            "80",
+        ],
         &v.to_string(),
         false,
     );
@@ -419,6 +512,8 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_lock_timing_and_startup() 
         &[
             "--asta-json",
             "-",
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -438,6 +533,8 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_lock_timing_and_startup() 
         &[
             "--asta-json",
             "-",
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -462,6 +559,8 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_lock_timing_and_startup() 
             &[
                 "--asta-json",
                 "-",
+                "--ref-freq-mhz",
+                "1",
                 "--gm-start-ms",
                 "200",
                 "--freq-mhz",
@@ -482,6 +581,8 @@ fn silicon_codesign_cli_fails_closed_on_n_macros_zero_lock_timing_and_startup() 
         &[
             "--asta-json",
             "-",
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "50",
             "--freq-mhz",
@@ -519,6 +620,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
             .args([
                 "--asta-json",
                 asta_file.to_str().unwrap(),
+                "--ref-freq-mhz",
+                "1",
                 "--gm-start-ms",
                 "80",
             ])
@@ -538,6 +641,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
         ])
@@ -580,6 +685,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
             .args([
                 "--asta-json",
                 asta_file.to_str().unwrap(),
+                "--ref-freq-mhz",
+                "1",
                 "--gm-start-ms",
                 "45.001447200775146484375",
                 "--freq-mhz",
@@ -602,6 +709,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
             .args([
                 "--asta-json",
                 asta_file.to_str().unwrap(),
+                "--ref-freq-mhz",
+                "1",
                 "--gm-start-ms",
                 "46",
                 "--freq-mhz",
@@ -656,6 +765,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
                 .args([
                     "--asta-json",
                     asta_file.to_str().unwrap(),
+                    "--ref-freq-mhz",
+                    "1",
                     "--gm-start-ms",
                     "250",
                     "--freq-mhz",
@@ -707,6 +818,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -732,6 +845,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -766,6 +881,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",
@@ -802,6 +919,8 @@ fn silicon_codesign_cli_cold_parity_exact_plane_um_osc_compat_and_log_lab() {
         .args([
             "--asta-json",
             asta_file.to_str().unwrap(),
+            "--ref-freq-mhz",
+            "1",
             "--gm-start-ms",
             "80",
             "--freq-mhz",

@@ -1,14 +1,14 @@
 use super::asta_types::AstaInput;
 use crate::Result;
+use crate::osc_screen::MAX_EXACT_HZ;
 use std::f64::consts::PI;
 
 #[doc = "Maximum permitted adiabatic ramp ratio tau_node / T_ramp matching recant-netlist A-STA."]
 pub const ASTA_MAX_RC_TO_TRAMP: f64 = 0.12;
-const ASTA_RC_TO_TRAMP_TOL: f64 = 0.120_000_1;
 const MAX_RESONATOR_Q: f64 = 2_000.0;
 const MAX_SUSTAINER_FRAC: f64 = 2.0;
 const REL_TOL: f64 = 1e-3;
-const V_REF_REL_TOL: f64 = 1e-2;
+const CMOS_REF_REL_TOL: f64 = 1e-2;
 
 fn rel_close(actual: f64, expected: f64, tol: f64) -> bool {
     actual.is_finite()
@@ -17,12 +17,12 @@ fn rel_close(actual: f64, expected: f64, tol: f64) -> bool {
         && (actual - expected).abs() / expected <= tol
 }
 
-fn validate_corner_timing_and_f_ref(asta: &AstaInput) -> Result<()> {
-    let mut implied_f: Option<f64> = None;
+pub(super) fn implied_t_ramp_ref_s(asta: &AstaInput) -> Result<f64> {
+    let mut implied_t_ramp: Option<f64> = None;
     for c in &asta.corners {
-        if c.worst_rc_to_tramp > ASTA_RC_TO_TRAMP_TOL {
+        if c.worst_rc_to_tramp > ASTA_MAX_RC_TO_TRAMP {
             return Err(format!(
-                "A-STA report claims passed=true but corner {} worst_rc_to_tramp {:.6} exceeds 0.12",
+                "A-STA report claims passed=true but corner {} worst_rc_to_tramp {:.8} exceeds 0.12",
                 c.corner.as_str(),
                 c.worst_rc_to_tramp
             ));
@@ -51,14 +51,9 @@ fn validate_corner_timing_and_f_ref(asta: &AstaInput) -> Result<()> {
         }
         if c.worst_rc_to_tramp > 0.0 {
             let t_ramp_ref = c.worst_tau_node_s / c.worst_rc_to_tramp;
-            let f_ref_i = 1.0 / (4.0 * t_ramp_ref);
-            if !t_ramp_ref.is_finite()
-                || t_ramp_ref <= 0.0
-                || !f_ref_i.is_finite()
-                || f_ref_i <= 0.0
-            {
+            if !t_ramp_ref.is_finite() || t_ramp_ref <= 0.0 {
                 return Err(format!(
-                    "A-STA corner {} implies non-finite characterization frequency",
+                    "A-STA corner {} implies non-finite characterization ramp time",
                     c.corner.as_str()
                 ));
             }
@@ -70,30 +65,38 @@ fn validate_corner_timing_and_f_ref(asta: &AstaInput) -> Result<()> {
                     t_ramp_ref
                 ));
             }
-            if let Some(first) = implied_f {
-                if !rel_close(f_ref_i, first, REL_TOL) {
+            if let Some(first) = implied_t_ramp {
+                if !rel_close(t_ramp_ref, first, REL_TOL) {
                     return Err(format!(
-                        "A-STA corners disagree on implied reference frequency ({:.3e} Hz vs {:.3e} Hz)",
-                        f_ref_i, first
+                        "A-STA corners disagree on implied reference ramp time ({:.3e} s vs {:.3e} s)",
+                        t_ramp_ref, first
                     ));
                 }
             } else {
-                implied_f = Some(f_ref_i);
+                implied_t_ramp = Some(t_ramp_ref);
             }
         }
     }
-    let f_ref_implied =
-        implied_f.ok_or("A-STA report has no positive corner worst_rc_to_tramp to derive f_ref")?;
-    let f_nom = asta.node.ref_freq_hz() as f64;
-    if !rel_close(f_ref_implied, f_nom, REL_TOL) {
+    implied_t_ramp.ok_or_else(|| {
+        "A-STA report has no positive corner worst_rc_to_tramp to derive T_ramp_ref".into()
+    })
+}
+
+pub(super) fn validate_ref_freq_hz(asta: &AstaInput, ref_freq_hz: u64) -> Result<f64> {
+    if ref_freq_hz == 0 || ref_freq_hz > MAX_EXACT_HZ {
         return Err(format!(
-            "A-STA implied characterization frequency {:.3e} Hz disagrees with {} nominal reference {:.3e} Hz; supply a nominal-frequency A-STA report",
-            f_ref_implied,
-            asta.node.as_str(),
-            f_nom
+            "ref_freq_hz {ref_freq_hz} outside exact integer Hz range 1..={MAX_EXACT_HZ}"
         ));
     }
-    Ok(())
+    let t_ramp_ref = implied_t_ramp_ref_s(asta)?;
+    let ratio = t_ramp_ref * (ref_freq_hz as f64);
+    if !ratio.is_finite() || !(0.10..=0.35).contains(&ratio) {
+        return Err(format!(
+            "explicit ref_freq_hz {ref_freq_hz} Hz is incompatible with A-STA implied T_ramp_ref {:.3e} s (T_ramp * f_ref = {ratio:.4}, outside legal 4-phase trapezoid window [0.10, 0.35])",
+            t_ramp_ref
+        ));
+    }
+    Ok(t_ramp_ref)
 }
 
 fn validate_gals_cdc(asta: &AstaInput) -> Result<()> {
@@ -196,7 +199,7 @@ fn validate_resonant_q_consistency(asta: &AstaInput) -> Result<()> {
     };
     let cmos_ref_per_op = rq.total_energy_j_per_op * rq.cmos_advantage_x;
     let expected_cmos_ref = asta.node.cmos_ref_j_per_op();
-    if !rel_close(cmos_ref_per_op, expected_cmos_ref, V_REF_REL_TOL) {
+    if !rel_close(cmos_ref_per_op, expected_cmos_ref, CMOS_REF_REL_TOL) {
         return Err(format!(
             "A-STA resonant_q implies cmos_ref {:.3e} J/op, inconsistent with {} reference {:.3e} J/op",
             cmos_ref_per_op,
@@ -213,15 +216,9 @@ fn validate_resonant_q_consistency(asta: &AstaInput) -> Result<()> {
         let v_sq = 2.0 * ops * rq.q_breakeven * (cmos_ref_per_op - rq.logic_energy_j_per_op)
             / (PI * rq.total_tank_cap_f * (1.0 + sust_frac));
         let v_implied = v_sq.sqrt();
-        let v_nom = asta.node.ref_vdd_v();
-        if !rel_close(v_implied, v_nom, V_REF_REL_TOL) {
-            return Err(format!(
-                "A-STA resonant_q implies V_ref={v_implied:.4} V, disagreeing with {} nominal V_ref={v_nom:.4} V",
-                asta.node.as_str()
-            ));
-        }
+        asta.node.validate_vdd(v_implied)?;
         if rq.tank_loss_j_per_op > 0.0 {
-            let reactive_per_op = (PI / 2.0) * rq.total_tank_cap_f * v_nom * v_nom / ops;
+            let reactive_per_op = (PI / 2.0) * rq.total_tank_cap_f * v_implied * v_implied / ops;
             let q_asta = reactive_per_op / rq.tank_loss_j_per_op;
             if !q_asta.is_finite()
                 || q_asta <= 0.0
@@ -238,8 +235,30 @@ fn validate_resonant_q_consistency(asta: &AstaInput) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn implied_v_ref_v(asta: &AstaInput) -> Result<f64> {
+    let rq = &asta.resonant_q;
+    let tt_dyn = asta.corners[0].dynamic_energy_j_per_cycle;
+    let worst_leak = asta
+        .corners
+        .iter()
+        .map(|c| c.leakage_energy_j_per_cycle)
+        .fold(0.0_f64, f64::max);
+    let logic_macro = tt_dyn + worst_leak;
+    if logic_macro == 0.0 {
+        return Ok(asta.node.ref_vdd_v());
+    }
+    let ops = logic_macro / rq.logic_energy_j_per_op;
+    let cmos_ref_per_op = rq.total_energy_j_per_op * rq.cmos_advantage_x;
+    let sust_frac = asta.sustainer_overhead_frac();
+    let v_sq = 2.0 * ops * rq.q_breakeven * (cmos_ref_per_op - rq.logic_energy_j_per_op)
+        / (PI * rq.total_tank_cap_f * (1.0 + sust_frac));
+    let v_implied = v_sq.sqrt();
+    asta.node.validate_vdd(v_implied)?;
+    Ok(v_implied)
+}
+
 pub(super) fn validate_asta_consistency(asta: &AstaInput) -> Result<()> {
-    validate_corner_timing_and_f_ref(asta)?;
+    let _ = implied_t_ramp_ref_s(asta)?;
     validate_gals_cdc(asta)?;
     validate_resonant_q_consistency(asta)?;
     Ok(())

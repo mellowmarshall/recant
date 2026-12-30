@@ -19,6 +19,7 @@ pub struct LabLogReceipt {
 
 pub(super) fn compute_asta_fingerprint(
     asta: &AstaInput,
+    ref_freq_hz: u64,
     gm_source: &str,
     v_swing_v: f64,
 ) -> Result<String> {
@@ -30,20 +31,36 @@ pub(super) fn compute_asta_fingerprint(
                 "corner": c.corner.as_str(),
                 "temp_c": c.temp_c,
                 "worst_tau_node_s": c.worst_tau_node_s,
+                "worst_rc_to_tramp": c.worst_rc_to_tramp,
                 "dynamic_energy_j_per_cycle": c.dynamic_energy_j_per_cycle,
                 "leakage_energy_j_per_cycle": c.leakage_energy_j_per_cycle,
             })
         })
         .collect();
+    let rq = &asta.resonant_q;
     let payload = json!({
         "name": asta.name,
         "node": asta.node.as_str(),
         "provenance": asta.provenance,
         "arithmetic": asta.arithmetic,
+        "ref_freq_hz": ref_freq_hz,
+        "raw_delta_c_over_c": asta.balance.raw_delta_c_over_c,
+        "trim_codes": asta.balance.trim_codes,
         "trimmed_cap_f": asta.balance.trimmed_cap_f,
         "post_trim_delta_c_over_c": asta.balance.post_trim_delta_c_over_c,
         "data_modulation_frac": asta.balance.data_modulation_frac,
         "phase_skew_s": asta.phase_skew_s,
+        "resonant_q": {
+            "total_tank_cap_f": rq.total_tank_cap_f,
+            "logic_energy_j_per_op": rq.logic_energy_j_per_op,
+            "worst_corner_leakage_j_per_op": rq.worst_corner_leakage_j_per_op,
+            "tank_loss_j_per_op": rq.tank_loss_j_per_op,
+            "sustainer_overhead_j_per_op": rq.sustainer_overhead_j_per_op,
+            "total_energy_j_per_op": rq.total_energy_j_per_op,
+            "q_breakeven": rq.q_breakeven,
+            "cmos_advantage_x": rq.cmos_advantage_x,
+            "loaded_resonance_hz": rq.loaded_resonance_hz,
+        },
         "gm_source": gm_source,
         "v_swing_v": v_swing_v,
         "corners": corners,
@@ -60,6 +77,7 @@ fn base_params(asta: &AstaInput, setup: &CoupledSetup) -> Value {
         "pdk": asta.node.pdk_str(),
         "asta_node": asta.node.as_str(),
         "asta_fingerprint": setup.asta_fingerprint,
+        "ref_freq_hz": setup.ref_freq_hz,
         "gm_source": setup.gm_source,
         "f_target_hz": setup.f_target_hz,
         "f_hz": setup.f_target_hz,

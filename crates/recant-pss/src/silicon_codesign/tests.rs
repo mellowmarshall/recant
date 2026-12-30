@@ -12,7 +12,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
-pub(super) fn build_real_netlist_asta_json_at(freq_hz: Option<f64>) -> String {
+pub(super) fn build_real_netlist_asta_json_custom(
+    freq_hz: Option<f64>,
+    fixed_ramp_s: Option<f64>,
+    vdd_v: Option<f64>,
+    sustainer_frac: Option<f64>,
+) -> String {
     let src =
         include_str!("../../../recant-netlist/kernels/transformer/bitlinear_ternary_schoolbook.rc");
     let (_, net) = lower_rc_source_r4lal("bitlinear_unit", src, 4, &[]).unwrap();
@@ -49,13 +54,26 @@ pub(super) fn build_real_netlist_asta_json_at(freq_hz: Option<f64>) -> String {
     let lib = AdiabaticCharLib::gf180_r4lal_2w();
     let mut cfg = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
     if let Some(f) = freq_hz {
-        let scale = cfg.freq_hz / f;
-        cfg.freq_hz = f;
-        cfg.t_ramp_s *= scale;
-        cfg.t_hold_s *= scale;
-        cfg.t_recover_s *= scale;
-        cfg.min_hold_margin_s *= scale;
-        cfg.min_recovery_margin_s *= scale;
+        if let Some(tr) = fixed_ramp_s {
+            cfg.freq_hz = f;
+            cfg.t_ramp_s = tr;
+            cfg.t_hold_s = tr;
+            cfg.t_recover_s = tr;
+        } else {
+            let scale = cfg.freq_hz / f;
+            cfg.freq_hz = f;
+            cfg.t_ramp_s *= scale;
+            cfg.t_hold_s *= scale;
+            cfg.t_recover_s *= scale;
+            cfg.min_hold_margin_s *= scale;
+            cfg.min_recovery_margin_s *= scale;
+        }
+    }
+    if let Some(v) = vdd_v {
+        cfg.vdd_v = v;
+    }
+    if let Some(sf) = sustainer_frac {
+        cfg.sustainer_overhead_frac = sf;
     }
     let rep = run_asta(&net, &lib, &rc, &cfg).unwrap();
     assert!(rep.passed, "{:?}", rep.violations);
@@ -63,7 +81,36 @@ pub(super) fn build_real_netlist_asta_json_at(freq_hz: Option<f64>) -> String {
 }
 
 pub(super) fn build_real_netlist_asta_json() -> String {
-    build_real_netlist_asta_json_at(None)
+    build_real_netlist_asta_json_custom(None, None, None, None)
+}
+
+pub(super) fn sync_resonant_q_for_test(asta: &mut AstaInput, v_ref_v: f64) {
+    let rq = &mut asta.resonant_q;
+    let cmos_ref = asta.node.cmos_ref_j_per_op();
+    let sust_frac = if rq.tank_loss_j_per_op > 0.0 {
+        rq.sustainer_overhead_j_per_op / rq.tank_loss_j_per_op
+    } else {
+        0.15
+    };
+    let tt_dyn = asta.corners[0].dynamic_energy_j_per_cycle;
+    let worst_leak = asta
+        .corners
+        .iter()
+        .map(|c| c.leakage_energy_j_per_cycle)
+        .fold(0.0_f64, f64::max);
+    let ops = ((tt_dyn + worst_leak) / (0.25 * cmos_ref)).ceil().max(64.0);
+    let logic_op = (tt_dyn + worst_leak) / ops;
+    let reactive_op = (PI / 2.0) * rq.total_tank_cap_f * v_ref_v * v_ref_v / ops;
+    let tank_loss = reactive_op / 150.0;
+    let sust_loss = tank_loss * sust_frac;
+    let total_op = logic_op + tank_loss + sust_loss;
+    rq.logic_energy_j_per_op = logic_op;
+    rq.worst_corner_leakage_j_per_op = worst_leak / ops;
+    rq.tank_loss_j_per_op = tank_loss;
+    rq.sustainer_overhead_j_per_op = sust_loss;
+    rq.total_energy_j_per_op = total_op;
+    rq.q_breakeven = reactive_op * (1.0 + sust_frac) / (cmos_ref - logic_op);
+    rq.cmos_advantage_x = cmos_ref / total_op;
 }
 
 pub(super) fn synthetic_perf(
@@ -162,7 +209,7 @@ fn asta_parser_rejects_duplicates_arrays_forgery_and_non_nominal_f_ref() {
 
     let base: Value = serde_json::from_str(&raw).unwrap();
     type Case = (&'static str, fn(&mut Value), &'static str);
-    let cases: [Case; 23] = [
+    let cases: [Case; 24] = [
         ("unknown", |v| v["extra"] = json!(1), "unknown field"),
         (
             "schema",
@@ -279,6 +326,14 @@ fn asta_parser_rejects_duplicates_arrays_forgery_and_non_nominal_f_ref() {
             "cmos_ref",
         ),
         (
+            "rc_overshoot_12000005",
+            |v| {
+                v["corners"][1]["worst_rc_to_tramp"] = json!(0.120_000_05);
+                v["corners"][1]["worst_tau_node_s"] = json!(0.120_000_05 * 250.0e-9);
+            },
+            "exceeds 0.12",
+        ),
+        (
             "forged_cap",
             |v| v["resonant_q"]["total_tank_cap_f"] = json!(1.0e-9),
             "total_tank_cap_f",
@@ -294,14 +349,15 @@ fn asta_parser_rejects_duplicates_arrays_forgery_and_non_nominal_f_ref() {
         );
     }
 
-    for non_nom_hz in [500_000.0, 1_300_000.0] {
-        let bad_f_json = build_real_netlist_asta_json_at(Some(non_nom_hz));
-        let err = parse_asta_json(&bad_f_json).unwrap_err();
-        assert!(
-            err.contains("implied characterization frequency"),
-            "{non_nom_hz}: {err}"
-        );
-    }
+    let asta_500k = parse_asta_json(&build_real_netlist_asta_json_custom(
+        Some(500_000.0),
+        None,
+        None,
+        None,
+    ))
+    .unwrap();
+    let err_500k_as_1m = asta_validate::validate_ref_freq_hz(&asta_500k, 1_000_000).unwrap_err();
+    assert!(err_500k_as_1m.contains("incompatible"), "{err_500k_as_1m}");
 }
 
 #[test]
@@ -327,6 +383,7 @@ fn first_principles_energies_sustainer_ff_worst_and_v_swing_guard() {
     let bad_v = SiliconCodesignInput::new(
         asta.clone(),
         f_ref,
+        f_ref,
         OscFamily::Air,
         ReferencePlane::KeepOut,
         0.25,
@@ -335,13 +392,14 @@ fn first_principles_energies_sustainer_ff_worst_and_v_swing_guard() {
     );
     let err_v = bad_v.resolved_v_swing_v().unwrap_err();
     assert!(
-        err_v.contains("V_ref") && err_v.contains("nonlinear"),
+        err_v.contains("V_ref") && err_v.contains("differs"),
         "{err_v}"
     );
 
     let perf = synthetic_perf(Family::Air, f_ref, 50.0e-6, 150.0, 0.0);
     let input = SiliconCodesignInput::new(
         asta.clone(),
+        f_ref,
         f_ref,
         OscFamily::Air,
         ReferencePlane::KeepOut,
@@ -381,9 +439,11 @@ fn first_principles_energies_sustainer_ff_worst_and_v_swing_guard() {
 
     let mut hot_ff = asta;
     hot_ff.corners[2].leakage_energy_j_per_cycle = 5.0e-12;
+    sync_resonant_q_for_test(&mut hot_ff, v_ref);
     let hot_rep = analyze_with_perf(
         &SiliconCodesignInput::new(
             hot_ff,
+            f_ref,
             f_ref,
             OscFamily::Air,
             ReferencePlane::KeepOut,

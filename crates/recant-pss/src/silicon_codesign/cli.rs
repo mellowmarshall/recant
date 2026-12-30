@@ -10,13 +10,13 @@ use recant_em3d::ReferencePlane;
 use serde_json::{Value, json};
 use std::{env, path::PathBuf};
 
-const USAGE: &str = "recant-pss silicon-codesign --asta-json FILE|- --gm-start-ms G [--freq-mhz F]
+const USAGE: &str = "recant-pss silicon-codesign --asta-json FILE|- --ref-freq-mhz R --gm-start-ms G [--freq-mhz F]
   [--family air|pcb|package] [--plane keepout|solid] [--height-um H] [--thickness-um T]
   [--v-swing-v V] [--lab-root DIR] [--log-lab]
   Couple post-layout recant.asta.v1 silicon reports directly into exact Dodd-Deeds EM3D coils,
   phase-lock (DeltaC/C < 2/Q_eff), operating A-STA timing (tau/T_ramp_op <= 0.12), pulled-f_osc
   EM3D/SRF/pull checks (<= 5%), Barkhausen startup closure (M_start >= 1.5), and recant-lab.
-  Requires explicit --asta-json and --gm-start-ms.
+  Requires explicit --asta-json, --ref-freq-mhz (A-STA characterization clock), and --gm-start-ms.
   --height-um and --thickness-um require --plane solid.
   --v-swing-v must match the A-STA characterized V_ref within 1e-6 V.
   Uses the local lab.db when present. An explicit DIR must contain lab.db unless --log-lab initializes a clean cold directory.";
@@ -79,8 +79,9 @@ impl SiliconCodesignReport {
                 "provenance": self.asta.provenance,
                 "arithmetic": self.asta.arithmetic,
                 "asta_fingerprint": self.asta_fingerprint,
-                "f_ref_hz": self.asta.node.ref_freq_hz(),
-                "v_ref_v": self.asta.node.ref_vdd_v(),
+                "f_ref_hz": self.ref_freq_hz,
+                "t_ramp_ref_s": self.t_ramp_ref_s,
+                "v_ref_v": self.v_swing_v,
                 "c_macro_phase_f": self.asta.c_macro_phase_f(),
                 "trimmed_cap_f": self.asta.balance.trimmed_cap_f,
                 "post_trim_delta_c_over_c": self.asta.balance.post_trim_delta_c_over_c,
@@ -172,6 +173,7 @@ fn parse_pos_scaled(raw: &str, exp10: i32, flag: &str) -> Result<f64> {
 
 pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     let mut asta_path = None;
+    let mut ref_freq_mhz_raw = None;
     let mut gm_start_ms_raw = None;
     let mut freq_mhz_raw = None;
     let mut family = None;
@@ -186,8 +188,8 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
         match key.as_str() {
             "-h" | "--help" => return Ok(USAGE.into()),
             "--log-lab" if !log_lab => log_lab = true,
-            "--asta-json" | "--gm-start-ms" | "--freq-mhz" | "--family" | "--plane"
-            | "--height-um" | "--thickness-um" | "--v-swing-v" | "--lab-root" => {
+            "--asta-json" | "--ref-freq-mhz" | "--gm-start-ms" | "--freq-mhz" | "--family"
+            | "--plane" | "--height-um" | "--thickness-um" | "--v-swing-v" | "--lab-root" => {
                 let allow_dash = key == "--asta-json";
                 let value = args
                     .next()
@@ -195,6 +197,9 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
                     .ok_or_else(|| format!("missing value for {key}"))?;
                 match key.as_str() {
                     "--asta-json" if asta_path.is_none() => asta_path = Some(value),
+                    "--ref-freq-mhz" if ref_freq_mhz_raw.is_none() => {
+                        ref_freq_mhz_raw = Some(value);
+                    }
                     "--gm-start-ms" if gm_start_ms_raw.is_none() => gm_start_ms_raw = Some(value),
                     "--freq-mhz" if freq_mhz_raw.is_none() => freq_mhz_raw = Some(value),
                     "--family" if family.is_none() => family = Some(OscFamily::parse(&value)?),
@@ -215,6 +220,10 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     }
 
     let path = asta_path.ok_or("missing required --asta-json FILE|-")?;
+    let ref_freq_raw = ref_freq_mhz_raw.ok_or(
+        "missing required --ref-freq-mhz <MHz> specifying A-STA characterization frequency",
+    )?;
+    let ref_freq_hz = parse_mhz_to_exact_hz(&ref_freq_raw)?;
     let gm_raw = gm_start_ms_raw.ok_or("missing required --gm-start-ms <mS>")?;
     let gm_start_tt_s = parse_pos_scaled(&gm_raw, -3, "--gm-start-ms")?;
     let f_target_hz = match freq_mhz_raw.as_deref() {
@@ -269,6 +278,7 @@ pub(crate) fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     let asta = read_asta_input(&path)?;
     let input = SiliconCodesignInput {
         asta,
+        ref_freq_hz,
         f_target_hz,
         family: fam,
         plane,

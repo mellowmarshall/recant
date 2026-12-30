@@ -16,11 +16,11 @@ pub use asta_parse::{MAX_ASTA_BYTES, parse_asta_json, read_asta_input};
 pub use asta_types::{AstaBalance, AstaCorner, AstaGalsCdc, AstaInput, AstaNode, AstaResonantQ};
 pub use asta_validate::ASTA_MAX_RC_TO_TRAMP;
 pub(crate) use cli::cli;
-pub use gates::{MAX_OPERATING_FREQ_PULL, MAX_OPERATING_RC_TO_TRAMP};
+pub use gates::{MAX_OPERATING_FREQ_PULL, MAX_OPERATING_RC_TO_TRAMP, size_macro_array};
 pub use lab::LabLogReceipt;
 pub use physics::{
     CoilSummary, DATA_MODULATION_WARN_RATIO, SiliconCornerResult, TANK_LOSS_CONVENTION,
-    derive_r_on_macro_ohm, size_macro_array,
+    derive_r_on_macro_ohm,
 };
 use recant_em3d::{Performance, ReferencePlane, evaluate_with_plane, optimize_family};
 use std::path::Path;
@@ -32,6 +32,8 @@ const V_SWING_REF_TOL_V: f64 = 1e-6;
 pub struct SiliconCodesignInput {
     #[doc = "Validated post-layout recant.asta.v1 report."]
     pub asta: AstaInput,
+    #[doc = "Explicit A-STA characterization clock frequency in exact integer hertz."]
+    pub ref_freq_hz: u64,
     #[doc = "Canonical exact integer target oscillation frequency in hertz."]
     pub f_target_hz: u64,
     #[doc = "EM3D resonator family (Air, Pcb or Package)."]
@@ -48,9 +50,11 @@ pub struct SiliconCodesignInput {
 }
 
 impl SiliconCodesignInput {
-    #[doc = "Construct a coupled input with default plane-micron conversion."]
+    #[doc = "Construct a coupled input with explicit A-STA characterization frequency."]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         asta: AstaInput,
+        ref_freq_hz: u64,
         f_target_hz: u64,
         family: OscFamily,
         plane: ReferencePlane,
@@ -60,6 +64,7 @@ impl SiliconCodesignInput {
     ) -> Self {
         Self {
             asta,
+            ref_freq_hz,
             f_target_hz,
             family,
             plane,
@@ -78,14 +83,14 @@ impl SiliconCodesignInput {
         }
     }
 
-    #[doc = "Resolved operating clock voltage swing in volts, failing closed if it differs from V_ref."]
+    #[doc = "Resolved operating clock voltage swing in volts, failing closed if it differs from characterized V_ref."]
     pub fn resolved_v_swing_v(&self) -> Result<f64> {
-        let v_ref = self.asta.node.ref_vdd_v();
-        let v = self.v_swing_v.unwrap_or(v_ref);
+        let v_char = asta_validate::implied_v_ref_v(&self.asta)?;
+        let v = self.v_swing_v.unwrap_or_else(|| self.asta.node.ref_vdd_v());
         self.asta.node.validate_vdd(v)?;
-        if (v - v_ref).abs() > V_SWING_REF_TOL_V {
+        if (v - v_char).abs() > V_SWING_REF_TOL_V {
             return Err(format!(
-                "v_swing_v {v} V differs from A-STA characterized V_ref {v_ref} V (|delta| > 1e-6 V); MOSFET R_on(V) and I_leak(V) are nonlinear in voltage, so supply an A-STA report characterized at {v} V"
+                "v_swing_v {v:.6} V differs from A-STA characterized V_ref {v_char:.6} V (|delta| > 1e-6 V); supply --v-swing-v matching the A-STA characterized voltage"
             ));
         }
         Ok(v)
@@ -99,6 +104,10 @@ pub struct SiliconCodesignReport {
     pub asta: AstaInput,
     #[doc = "Canonical SHA-256 fingerprint of the full A-STA characterization payload."]
     pub asta_fingerprint: String,
+    #[doc = "Explicit A-STA characterization clock frequency in exact integer hertz."]
+    pub ref_freq_hz: u64,
+    #[doc = "A-STA reference ramp time inferred from worst_tau_node_s / worst_rc_to_tramp in seconds."]
+    pub t_ramp_ref_s: f64,
     #[doc = "Optimized EM3D coil geometry and exact port parameters."]
     pub coil: CoilSummary,
     #[doc = "Canonical exact integer target oscillation frequency in hertz."]
@@ -197,6 +206,7 @@ pub fn screen_and_log(
     lab_root: Option<&Path>,
     log_lab: bool,
 ) -> Result<SiliconCodesignReport> {
+    let _ = asta_validate::validate_ref_freq_hz(&input.asta, input.ref_freq_hz)?;
     let _ = input.resolved_v_swing_v()?;
     let lab_screen = lab::open_lab_screen(workspace, lab_root, log_lab)?;
     let perf = optimize_and_evaluate_coil(input.f_target_hz, input.family, input.plane)?;

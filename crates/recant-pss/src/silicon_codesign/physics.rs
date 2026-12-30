@@ -1,4 +1,5 @@
-use super::gates::evaluate_corner_gates;
+use super::asta_validate::validate_ref_freq_hz;
+use super::gates::{evaluate_corner_gates, size_macro_array};
 use super::lab::compute_asta_fingerprint;
 use super::{AstaInput, SiliconCodesignInput, SiliconCodesignReport};
 use crate::Result;
@@ -110,6 +111,8 @@ pub struct SiliconCornerResult {
 pub(super) struct CoupledSetup {
     pub coil: CoilSummary,
     pub plane: ReferencePlane,
+    pub ref_freq_hz: u64,
+    pub t_ramp_ref_s: f64,
     pub f_target_hz: u64,
     pub v_swing_v: f64,
     pub gm_start_tt_s: f64,
@@ -121,46 +124,15 @@ pub(super) struct CoupledSetup {
     pub i_leak_macro_a: [f64; 3],
 }
 
-#[doc = "Size array capacity N_macros = floor(C_res / C_macro_phase) with ULP decrement guard."]
-pub fn size_macro_array(c_res_f: f64, c_macro_phase_f: f64) -> Result<u64> {
-    if !positive(c_res_f) || !positive(c_macro_phase_f) || c_res_f < c_macro_phase_f {
-        return Err(format!(
-            "array sizing failed closed: tank C_res {:.3e} F cannot fit one macro (C_macro_phase {:.3e} F, N_macros=0)",
-            c_res_f, c_macro_phase_f
-        ));
-    }
-    let mut count = (c_res_f / c_macro_phase_f).floor();
-    if !(1.0..=9_007_199_254_740_991.0).contains(&count) {
-        return Err(
-            "array sizing failed closed: N_macros outside representable integer range".into(),
-        );
-    }
-    if c_res_f - count * c_macro_phase_f < 0.0 {
-        if count > 1.0 {
-            count -= 1.0;
-        } else {
-            return Err(
-                "array sizing failed closed: single macro exceeds tank capacitance (N_macros=0)"
-                    .into(),
-            );
-        }
-    }
-    if c_res_f - count * c_macro_phase_f < 0.0 {
-        return Err("array sizing failed closed: array load exceeds tank capacitance".into());
-    }
-    Ok(count as u64)
-}
-
-#[doc = "Invert exact 4-phase sinusoidal RC dissipation E = pi*C*V^2 * alpha/(1+alpha^2) at (f_ref, V_ref)."]
-pub fn derive_r_on_macro_ohm(
+pub(super) fn derive_r_on_at_freq(
     e_dyn_ref_j: f64,
-    f_ref_hz: u64,
+    f_ramp_hz: f64,
     v_ref_v: f64,
     c_macro_phase_f: f64,
 ) -> Result<f64> {
     if !e_dyn_ref_j.is_finite()
         || e_dyn_ref_j < 0.0
-        || f_ref_hz == 0
+        || !positive(f_ramp_hz)
         || !positive(v_ref_v)
         || !positive(c_macro_phase_f)
     {
@@ -178,13 +150,25 @@ pub fn derive_r_on_macro_ohm(
             0.5 * denom
         ));
     }
-    let disc = (1.0 - 4.0 * k * k).sqrt();
-    let alpha_ref = (2.0 * k) / (1.0 + disc);
-    let r_on = alpha_ref / (TAU * f_ref_hz as f64 * c_macro_phase_f);
+    let alpha_ref = (2.0 * k) / (1.0 + (1.0 - 4.0 * k * k).sqrt());
+    let r_on = alpha_ref / (TAU * f_ramp_hz * c_macro_phase_f);
     if !r_on.is_finite() || r_on < 0.0 {
         return Err("derived non-finite macro switch resistance".into());
     }
     Ok(r_on)
+}
+
+#[doc = "Invert exact 4-phase sinusoidal RC dissipation E = pi*C*V^2 * alpha/(1+alpha^2) at (f_ref, V_ref)."]
+pub fn derive_r_on_macro_ohm(
+    e_dyn_ref_j: f64,
+    f_ref_hz: u64,
+    v_ref_v: f64,
+    c_macro_phase_f: f64,
+) -> Result<f64> {
+    if f_ref_hz == 0 {
+        return Err("invalid A-STA reference energy or capacitance parameters".into());
+    }
+    derive_r_on_at_freq(e_dyn_ref_j, f_ref_hz as f64, v_ref_v, c_macro_phase_f)
 }
 
 fn infer_cmos_ref_per_macro_fj(asta: &AstaInput) -> Result<(f64, f64)> {
@@ -259,6 +243,7 @@ pub(super) fn build_coupled_setup(
             input.family.as_str()
         ));
     }
+    let t_ramp_ref_s = validate_ref_freq_hz(&input.asta, input.ref_freq_hz)?;
     let v_swing_v = input.resolved_v_swing_v()?;
     let unit_tank = TankInput::from_em3d(perf, 4, 1)?;
     if unit_tank.f_target_hz != input.f_target_hz {
@@ -278,15 +263,19 @@ pub(super) fn build_coupled_setup(
         n_cores: n_macros,
         ..unit_tank
     };
-    let f_ref = input.asta.node.ref_freq_hz();
-    let v_ref = input.asta.node.ref_vdd_v();
+    let f_dyn_ref_hz = 1.0 / (4.0 * t_ramp_ref_s);
+    let f_leak_ref_hz = input.ref_freq_hz as f64;
     let mut r_on_macro_ohm = [0.0_f64; 3];
     let mut i_leak_macro_a = [0.0_f64; 3];
     let mut loads = Vec::with_capacity(3);
     for (idx, c) in input.asta.corners.iter().enumerate() {
-        let r_macro =
-            derive_r_on_macro_ohm(c.dynamic_energy_j_per_cycle, f_ref, v_ref, c_macro_phase_f)?;
-        let p_leak_macro = c.leakage_energy_j_per_cycle * f_ref as f64;
+        let r_macro = derive_r_on_at_freq(
+            c.dynamic_energy_j_per_cycle,
+            f_dyn_ref_hz,
+            v_swing_v,
+            c_macro_phase_f,
+        )?;
+        let p_leak_macro = c.leakage_energy_j_per_cycle * f_leak_ref_hz;
         let i_leak_macro = p_leak_macro / v_swing_v;
         if !i_leak_macro.is_finite() || i_leak_macro < 0.0 {
             return Err(format!(
@@ -341,10 +330,13 @@ pub(super) fn build_coupled_setup(
         exact_l_nh: None,
         exact_c_pf: None,
     };
-    let asta_fingerprint = compute_asta_fingerprint(&input.asta, &input.gm_source, v_swing_v)?;
+    let asta_fingerprint =
+        compute_asta_fingerprint(&input.asta, input.ref_freq_hz, &input.gm_source, v_swing_v)?;
     Ok(CoupledSetup {
         coil,
         plane: input.plane,
+        ref_freq_hz: input.ref_freq_hz,
+        t_ramp_ref_s,
         f_target_hz: input.f_target_hz,
         v_swing_v,
         gm_start_tt_s: input.gm_start_tt_s,
@@ -449,6 +441,8 @@ pub(super) fn evaluate_from_setup(
     Ok(SiliconCodesignReport {
         asta: asta.clone(),
         asta_fingerprint: setup.asta_fingerprint.clone(),
+        ref_freq_hz: setup.ref_freq_hz,
+        t_ramp_ref_s: setup.t_ramp_ref_s,
         coil: setup.coil.clone(),
         f_target_hz: setup.f_target_hz,
         v_swing_v: setup.v_swing_v,

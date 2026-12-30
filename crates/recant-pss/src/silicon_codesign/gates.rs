@@ -10,6 +10,41 @@ pub const MAX_OPERATING_RC_TO_TRAMP: f64 = ASTA_MAX_RC_TO_TRAMP;
 #[doc = "Maximum permitted absolute fractional frequency pull |f_osc - f_target| / f_target."]
 pub const MAX_OPERATING_FREQ_PULL: f64 = 0.05;
 
+#[doc = "Size array capacity N_macros = floor(C_res / C_macro_phase) with ULP decrement guard."]
+pub fn size_macro_array(c_res_f: f64, c_macro_phase_f: f64) -> Result<u64> {
+    if !c_res_f.is_finite()
+        || c_res_f <= 0.0
+        || !c_macro_phase_f.is_finite()
+        || c_macro_phase_f <= 0.0
+        || c_res_f < c_macro_phase_f
+    {
+        return Err(format!(
+            "array sizing failed closed: tank C_res {:.3e} F cannot fit one macro (C_macro_phase {:.3e} F, N_macros=0)",
+            c_res_f, c_macro_phase_f
+        ));
+    }
+    let mut count = (c_res_f / c_macro_phase_f).floor();
+    if !(1.0..=9_007_199_254_740_991.0).contains(&count) {
+        return Err(
+            "array sizing failed closed: N_macros outside representable integer range".into(),
+        );
+    }
+    if c_res_f - count * c_macro_phase_f < 0.0 {
+        if count > 1.0 {
+            count -= 1.0;
+        } else {
+            return Err(
+                "array sizing failed closed: single macro exceeds tank capacitance (N_macros=0)"
+                    .into(),
+            );
+        }
+    }
+    if c_res_f - count * c_macro_phase_f < 0.0 {
+        return Err("array sizing failed closed: array load exceeds tank capacitance".into());
+    }
+    Ok(count as u64)
+}
+
 pub(super) struct CornerGateEval {
     pub rc_to_tramp_op: f64,
     pub recovery_slack_op_s: f64,

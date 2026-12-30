@@ -50,7 +50,7 @@ recant-pss osc-screen (--spec FILE|- | --gm-start-ms G [--freq-mhz F] [--family 
   Screen autonomous LC oscillator startup margin, loaded Q, linear small-signal LC pull and
   steady-state energy across TT, SS and FF corners. Fails closed if M_start < 1.5.
 
-recant-pss silicon-codesign --asta-json FILE|- --gm-start-ms G [--freq-mhz F]
+recant-pss silicon-codesign --asta-json FILE|- --ref-freq-mhz R --gm-start-ms G [--freq-mhz F]
   [--family air|pcb|package] [--plane keepout|solid] [--height-um H] [--thickness-um T]
   [--v-swing-v V] [--lab-root DIR] [--log-lab]
   Couple post-layout recant.asta.v1 silicon reports directly into exact Dodd-Deeds EM3D coils,

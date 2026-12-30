@@ -21,6 +21,8 @@ mod reference;
 mod report;
 mod search;
 mod shooting;
+#[doc = "Couple post-layout recant.asta.v1 silicon reports into exact EM3D coils and oscillator screening."]
+pub mod silicon_codesign;
 mod sizing;
 mod sparse_lu;
 mod waveform;
@@ -247,6 +249,9 @@ pub fn simulate(mut args: impl Iterator<Item = String>) -> std::result::Result<(
         }
         "osc-screen" if rest.peek().is_none_or(|s| s.starts_with('-')) => {
             println!("{}", osc_screen::cli(rest)?);
+        }
+        "silicon-codesign" if rest.peek().is_none_or(|s| s.starts_with('-')) => {
+            println!("{}", silicon_codesign::cli(rest)?);
         }
         _ => {
             run(parse(std::iter::once(first).chain(rest))?)?;

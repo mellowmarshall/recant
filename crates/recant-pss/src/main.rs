@@ -5,7 +5,7 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let subcmd = matches!(
         args.first().map(String::as_str),
-        Some("codesign" | "osc-screen")
+        Some("codesign" | "osc-screen" | "silicon-codesign")
     ) && args.get(1).is_none_or(|s| s.starts_with('-'));
     if !subcmd && args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
         println!(
@@ -48,7 +48,13 @@ recant-pss codesign [--freq-mhz F] [--plane keepout|solid|both] [--lab-root DIR]
 recant-pss osc-screen (--spec FILE|- | --gm-start-ms G [--freq-mhz F] [--family air|pcb|package]
   [--plane keepout|solid] [--node gf180|gf22fdx] [--height-um H] [--thickness-um T]) [--lab-root DIR]
   Screen autonomous LC oscillator startup margin, loaded Q, linear small-signal LC pull and
-  steady-state energy across TT, SS and FF corners. Fails closed if M_start < 1.5."
+  steady-state energy across TT, SS and FF corners. Fails closed if M_start < 1.5.
+
+recant-pss silicon-codesign --asta-json FILE|- --gm-start-ms G [--freq-mhz F]
+  [--family air|pcb|package] [--plane keepout|solid] [--height-um H] [--thickness-um T]
+  [--v-swing-v V] [--lab-root DIR] [--log-lab]
+  Couple post-layout recant.asta.v1 silicon reports directly into exact Dodd-Deeds EM3D coils,
+  phase-lock (DeltaC/C < 2/Q_eff), Barkhausen startup closure (M_start >= 1.5) and recant-lab."
         );
         return std::process::ExitCode::SUCCESS;
     }

@@ -65,8 +65,10 @@ pub struct SiliconBuild {
     pub worst_rail_cap_f: f64,
     #[doc = "Placed library cells, including keepers and boundary stubs."]
     pub placed_cells: usize,
-    #[doc = "Arithmetic overflow contract (`exact_no_overflow` or `modular_wrap`)."]
+    #[doc = "Arithmetic overflow contract (`exact_no_overflow`, `exact_bounded_input`, or `modular_wrap`)."]
     pub arithmetic: &'static str,
+    #[doc = "Bounded signed INT8 input range `[lo, hi]` when `exact_bounded_input` is active."]
+    pub input_range: Option<(i32, i32)>,
 }
 
 impl SiliconBuild {
@@ -199,8 +201,9 @@ pub fn compile_onnx(
         zero: &zero,
     };
     let mut build = compile_rc(&source, lib, setup)?;
-    let arith = prog.overflow.as_str();
+    let arith = prog.arithmetic_label();
     build.arithmetic = arith;
+    build.input_range = (arith == "exact_bounded_input").then_some(prog.input_range);
     build.asta.arithmetic = Some(arith.to_string());
     Ok((prog, build))
 }
@@ -341,6 +344,7 @@ pub fn compile_netlist(
         worst_rail_cap_f,
         placed_cells: core.placed.insts.len(),
         arithmetic: "modular_wrap",
+        input_range: None,
         gds: routed.top.gds,
         net,
     })

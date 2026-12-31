@@ -10,7 +10,6 @@ use crate::emit::ProcWriter;
 use crate::emit_linear::validate_linear_chain;
 use crate::linear::LinearLayer;
 use crate::qparams::refuse;
-use crate::requant::{QMAX, QMIN};
 use crate::silicon::{
     MAX_SILICON_LAYERS, MAX_SILICON_TAPS, MAX_SILICON_VARS, SiliconKind, SiliconLowering,
     SiliconOptions, SiliconProgram, SiliconStats,
@@ -33,7 +32,7 @@ pub(crate) fn write_relu_proc(out: &mut String, width: usize) {
     pw.finish();
 }
 
-fn write_bias(
+pub(crate) fn write_bias(
     pw: &mut ProcWriter<'_>,
     dst: &str,
     bias: i32,
@@ -108,7 +107,7 @@ fn write_tap(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_affine_proc(
+pub(crate) fn emit_affine_proc(
     out: &mut String,
     name: &str,
     l: &LinearLayer,
@@ -255,10 +254,10 @@ pub(crate) fn verify_silicon_source(source: &str, stats: &SiliconStats) -> Resul
             _ => {}
         }
     }
-    if mul_count != stats.mul_taps {
+    let expected_muls = stats.mul_taps + stats.dynamic_mul_ops;
+    if mul_count != expected_muls {
         return Err(ImportError::Emit(format!(
-            "silicon macro R-MIR mul count {mul_count} != expected {}",
-            stats.mul_taps
+            "silicon macro R-MIR mul count {mul_count} != expected {expected_muls}"
         )));
     }
     Ok(())
@@ -300,12 +299,8 @@ pub(crate) fn emit_linear(
     layers: &[LinearLayer],
     opts: SiliconOptions,
 ) -> Result<SiliconProgram, ImportError> {
+    opts.validate()?;
     let width = opts.width;
-    if width == 0 || width > 32 {
-        return refuse(format!(
-            "silicon register width {width} is out of range 1..=32"
-        ));
-    }
     if layers.is_empty() {
         return refuse("no linear layer".into());
     }
@@ -350,7 +345,17 @@ pub(crate) fn emit_linear(
     }
     let temp_vars = vars[temp_start..].to_vec();
     check_bounds(layers.len(), total_taps, vars.len())?;
-    check_chain_overflow(layers, &offsets, width, (QMIN, QMAX), opts.overflow, 0)?;
+    check_chain_overflow(
+        layers,
+        &offsets,
+        width,
+        opts.input_range,
+        None,
+        opts.lowering,
+        opts.overflow,
+        true,
+        0,
+    )?;
 
     let mut source = String::new();
     write_header(&mut source, &vars);
@@ -397,6 +402,7 @@ pub(crate) fn emit_linear(
         zero_vars,
         width,
         overflow: opts.overflow,
+        input_range: opts.input_range,
         stats,
         kind: SiliconKind::Linear(layers.to_vec()),
     })

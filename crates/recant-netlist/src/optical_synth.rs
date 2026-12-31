@@ -212,7 +212,7 @@ pub fn synthesize_module(m: &Module, width: usize, zero: &[usize]) -> Result<Rev
     synthesize_gates(m, width, zero, validated_total, false)
 }
 
-/// Synthesize both staged and direct reversible gate circuits after one validation pass.
+#[doc = "Synthesize both staged and direct reversible gate circuits after one validation pass."]
 pub(crate) fn synthesize_staged_and_direct(
     m: &Module,
     width: usize,

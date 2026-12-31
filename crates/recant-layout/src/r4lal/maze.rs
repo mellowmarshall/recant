@@ -1,11 +1,7 @@
 #![doc = "Negotiated-congestion maze router on the uniform multi-layer grid."]
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
-
-use crate::r4lal::tech::Tech;
-use crate::rules::Layer;
-use crate::shapes::Rect;
+use std::collections::{BTreeSet, BinaryHeap};
 
 pub(crate) const FREE: u32 = 0;
 pub(crate) const BLOCKED: u32 = u32::MAX;
@@ -56,6 +52,9 @@ pub(crate) struct Maze {
     stamp: Vec<u32>,
     from: Vec<u32>,
     epoch: u32,
+    heap: BinaryHeap<Reverse<(u64, u64, u32)>>,
+    path_buf: Vec<Node>,
+    occ_buf: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +113,20 @@ impl Maze {
             stamp: vec![0; n],
             from: vec![0; n],
             epoch: 0,
+            heap: BinaryHeap::new(),
+            path_buf: Vec::new(),
+            occ_buf: Vec::new(),
         }
+    }
+
+    fn next_epoch(&mut self) -> u32 {
+        if self.epoch == u32::MAX {
+            self.stamp.fill(0);
+            self.epoch = 1;
+        } else {
+            self.epoch += 1;
+        }
+        self.epoch
     }
 
     pub(crate) fn set_layer_steps(&mut self, steps: [u64; 4]) {
@@ -182,6 +194,63 @@ impl Maze {
         .into_iter()
     }
 
+    fn search_pair(
+        &mut self,
+        start: Node,
+        goal: Node,
+        req_id: u32,
+        pressure: u64,
+        margin: i32,
+    ) -> bool {
+        let epoch = self.next_epoch();
+        let area = Window {
+            x0: start.x.min(goal.x) - margin,
+            x1: start.x.max(goal.x) + margin,
+            y0: start.y.min(goal.y) - margin,
+            y1: start.y.max(goal.y) + margin,
+        };
+        let si = self.index(start);
+        let gi = self.index(goal);
+        (self.stamp[si], self.cost[si], self.from[si]) = (epoch, 0, si as u32);
+        let h0 = ((start.x - goal.x).abs() + (start.y - goal.y).abs()) as u64 * STEP;
+        self.heap.clear();
+        self.heap.push(Reverse((h0, 0u64, si as u32)));
+        while let Some(Reverse((_, g, i))) = self.heap.pop() {
+            let i = i as usize;
+            if g > self.cost[i] {
+                continue;
+            }
+            if i == gi {
+                self.path_buf.clear();
+                self.path_buf.push(goal);
+                let mut k = i;
+                while self.from[k] as usize != k {
+                    k = self.from[k] as usize;
+                    self.path_buf.push(self.node(k));
+                }
+                return true;
+            }
+            let n = self.node(i);
+            for (m, step) in self.neighbors(n) {
+                if !self.inside(m) || !area.has(m) {
+                    continue;
+                }
+                let j = self.index(m);
+                if self.owner[j] != FREE && self.owner[j] != req_id {
+                    continue;
+                }
+                let busy = u64::from(self.users[j]) * pressure;
+                let next = g + step + u64::from(self.history[j]) * HISTORY + busy;
+                if self.stamp[j] != epoch || next < self.cost[j] {
+                    (self.stamp[j], self.cost[j], self.from[j]) = (epoch, next, i as u32);
+                    let h = ((m.x - goal.x).abs() + (m.y - goal.y).abs()) as u64 * STEP;
+                    self.heap.push(Reverse((next + h, next, j as u32)));
+                }
+            }
+        }
+        false
+    }
+
     fn search(
         &mut self,
         tree: &BTreeSet<Node>,
@@ -189,30 +258,32 @@ impl Maze {
         req: &NetReq,
         pressure: u64,
         margin: i32,
-    ) -> Option<Vec<Node>> {
-        self.epoch += 1;
+    ) -> bool {
+        let epoch = self.next_epoch();
         let target = Window::around(goals.iter(), 0);
         let area = Window::around(goals.iter().chain(tree), margin);
-        let mut heap = BinaryHeap::new();
+        self.heap.clear();
         for &n in tree {
             let i = self.index(n);
-            (self.stamp[i], self.cost[i], self.from[i]) = (self.epoch, 0, i as u32);
-            heap.push(Reverse((target.distance(n) * STEP, 0u64, i as u32)));
+            (self.stamp[i], self.cost[i], self.from[i]) = (epoch, 0, i as u32);
+            self.heap
+                .push(Reverse((target.distance(n) * STEP, 0u64, i as u32)));
         }
-        while let Some(Reverse((_, g, i))) = heap.pop() {
+        while let Some(Reverse((_, g, i))) = self.heap.pop() {
             let i = i as usize;
             if g > self.cost[i] {
                 continue;
             }
             let n = self.node(i);
             if goals.contains(&n) {
-                let mut path = vec![n];
+                self.path_buf.clear();
+                self.path_buf.push(n);
                 let mut k = i;
                 while self.from[k] as usize != k {
                     k = self.from[k] as usize;
-                    path.push(self.node(k));
+                    self.path_buf.push(self.node(k));
                 }
-                return Some(path);
+                return true;
             }
             for (m, step) in self.neighbors(n) {
                 if !self.inside(m) || !area.has(m) {
@@ -224,43 +295,70 @@ impl Maze {
                 }
                 let busy = u64::from(self.users[j]) * pressure;
                 let next = g + step + u64::from(self.history[j]) * HISTORY + busy;
-                if self.stamp[j] != self.epoch || next < self.cost[j] {
-                    (self.stamp[j], self.cost[j], self.from[j]) = (self.epoch, next, i as u32);
+                if self.stamp[j] != epoch || next < self.cost[j] {
+                    (self.stamp[j], self.cost[j], self.from[j]) = (epoch, next, i as u32);
                     let f = next + target.distance(m) * STEP;
-                    heap.push(Reverse((f, next, j as u32)));
+                    self.heap.push(Reverse((f, next, j as u32)));
                 }
             }
         }
-        None
+        false
     }
 
-    fn route_net(&mut self, req: &NetReq, pressure: u64, round: i32) -> Result<Wiring, String> {
+    fn route_net_into(
+        &mut self,
+        req: &NetReq,
+        pressure: u64,
+        round: i32,
+        out: &mut Wiring,
+    ) -> Result<(), String> {
+        out.edges.clear();
+        let margin = req.margin + round / 4;
+        if req.terms.len() == 2 && req.terms[0].len() == 1 && req.terms[1].len() == 1 {
+            let (start, goal) = (req.terms[0][0], req.terms[1][0]);
+            let found = self.search_pair(start, goal, req.id, pressure, margin)
+                || self.search_pair(start, goal, req.id, pressure, self.nx.max(self.ny));
+            if !found {
+                return Err(format!("no route for net {}", req.name));
+            }
+            out.edges
+                .extend(self.path_buf.windows(2).map(|w| (w[0], w[1])));
+            return Ok(());
+        }
         let mut tree: BTreeSet<Node> = req.terms[0].iter().copied().collect();
         let mut rest: Vec<&Vec<Node>> = req.terms[1..].iter().collect();
-        let mut out = Wiring::default();
         while !rest.is_empty() {
             let goals: BTreeSet<Node> = rest.iter().flat_map(|t| t.iter().copied()).collect();
-            let margin = req.margin + round / 4;
-            let path = self
-                .search(&tree, &goals, req, pressure, margin)
-                .or_else(|| self.search(&tree, &goals, req, pressure, self.nx.max(self.ny)))
-                .ok_or_else(|| format!("no route for net {}", req.name))?;
-            let hit = path[0];
-            out.edges.extend(path.windows(2).map(|w| (w[0], w[1])));
-            tree.extend(path);
+            let found = self.search(&tree, &goals, req, pressure, margin)
+                || self.search(&tree, &goals, req, pressure, self.nx.max(self.ny));
+            if !found {
+                return Err(format!("no route for net {}", req.name));
+            }
+            let hit = self.path_buf[0];
+            out.edges
+                .extend(self.path_buf.windows(2).map(|w| (w[0], w[1])));
+            tree.extend(self.path_buf.iter().copied());
             let k = rest
                 .iter()
                 .position(|t| t.contains(&hit))
                 .ok_or("router lost a terminal")?;
             tree.extend(rest.swap_remove(k).iter().copied());
         }
-        Ok(out)
+        Ok(())
     }
 
     fn occupy(&mut self, w: &Wiring, add: bool) {
-        let nodes: BTreeSet<Node> = w.edges.iter().flat_map(|e| [e.0, e.1]).collect();
-        for n in nodes {
-            let i = self.index(n);
+        if w.edges.is_empty() {
+            return;
+        }
+        self.occ_buf.clear();
+        for &(a, b) in &w.edges {
+            self.occ_buf.push(self.index(a));
+            self.occ_buf.push(self.index(b));
+        }
+        self.occ_buf.sort_unstable();
+        self.occ_buf.dedup();
+        for &i in &self.occ_buf {
             if add {
                 self.users[i] += 1;
             } else {
@@ -286,15 +384,12 @@ impl Maze {
         for round in 0..MAX_ROUNDS {
             let pressure = STEP * (1 + round as u64) * 2;
             for &k in &todo {
-                let old = std::mem::take(&mut done[k]);
-                self.occupy(&old, false);
-                let new = self.route_net(&nets[k], pressure, round as i32)?;
-                self.occupy(&new, true);
-                done[k] = new;
+                self.occupy(&done[k], false);
+                self.route_net_into(&nets[k], pressure, round as i32, &mut done[k])?;
+                self.occupy(&done[k], true);
             }
-            todo = (0..nets.len())
-                .filter(|&k| self.conflicted(&done[k]))
-                .collect();
+            todo.clear();
+            todo.extend((0..nets.len()).filter(|&k| self.conflicted(&done[k])));
             if todo.is_empty() {
                 return Ok(done);
             }
@@ -308,64 +403,6 @@ impl Maze {
             .map(|&k| nets[k].name.as_str())
             .collect();
         Err(format!("routing congestion remains on nets {names:?}"))
-    }
-}
-
-fn strips(points: &BTreeSet<(i32, i32)>) -> Vec<(i32, i32, i32)> {
-    let mut out: Vec<(i32, i32, i32)> = Vec::new();
-    for &(row, k) in points {
-        match out.last_mut() {
-            Some(s) if s.0 == row && s.2 == k => s.2 = k + 1,
-            _ => out.push((row, k, k + 1)),
-        }
-    }
-    out
-}
-
-#[doc = "Draw wires and vias for one routed net as maximal straight segments."]
-pub(crate) fn draw(
-    t: &Tech,
-    w: &Wiring,
-    pads: &[Node],
-    dx: i64,
-    dy: i64,
-    out: &mut Vec<(Layer, Rect)>,
-) {
-    let mut across: BTreeMap<u8, BTreeSet<(i32, i32)>> = BTreeMap::new();
-    let mut up: BTreeMap<u8, BTreeSet<(i32, i32)>> = BTreeMap::new();
-    let mut cuts: BTreeSet<Node> = BTreeSet::new();
-    let mut nodes: BTreeSet<Node> = pads.iter().copied().collect();
-    for &(a, b) in &w.edges {
-        nodes.extend([a, b]);
-        let low = a.min(b);
-        if a.l != b.l {
-            cuts.insert(low);
-        } else if a.y == b.y {
-            across.entry(a.l).or_default().insert((a.y, low.x));
-        } else {
-            up.entry(a.l).or_default().insert((a.x, low.y));
-        }
-    }
-    let at = |x: i32, y: i32| (i64::from(x) + dx, i64::from(y) + dy);
-    let mut wired: BTreeSet<Node> = BTreeSet::new();
-    for (&l, pts) in &across {
-        for (y, x0, x1) in strips(pts) {
-            out.push((t.metal(l.into()), t.wire(at(x0, y), at(x1, y))));
-            wired.extend((x0..=x1).map(|x| Node { l, x, y }));
-        }
-    }
-    for (&l, pts) in &up {
-        for (x, y0, y1) in strips(pts) {
-            out.push((t.metal(l.into()), t.wire(at(x, y0), at(x, y1))));
-            wired.extend((y0..=y1).map(|y| Node { l, x, y }));
-        }
-    }
-    for n in nodes.difference(&wired) {
-        out.push((t.metal(n.l.into()), t.wire(at(n.x, n.y), at(n.x, n.y))));
-    }
-    for n in cuts {
-        let (x, y) = at(n.x, n.y);
-        out.push((t.via(n.l.into()), t.via_rect(x, y)));
     }
 }
 
@@ -416,5 +453,63 @@ mod tests {
             m3_steps >= 18 && m1_steps == 0,
             "m3={m3_steps} m1={m1_steps}"
         );
+    }
+
+    #[test]
+    fn warmed_two_pin_routes_reuse_buffers_and_roll_over_u32_max_epoch() {
+        let mut maze = Maze::new(12, 8, 2);
+        let req = NetReq {
+            name: "pair".into(),
+            id: 1,
+            terms: vec![vec![Node::new(0, 1, 1)], vec![Node::new(1, 10, 6)]],
+            margin: 2,
+        };
+        let mut wiring = Wiring::default();
+        maze.route_net_into(&req, STEP * 2, 0, &mut wiring).unwrap();
+        maze.occupy(&wiring, true);
+        maze.occupy(&wiring, false);
+        let heap_cap = maze.heap.capacity();
+        let path_ptr = maze.path_buf.as_ptr();
+        let path_cap = maze.path_buf.capacity();
+        let occ_ptr = maze.occ_buf.as_ptr();
+        let occ_cap = maze.occ_buf.capacity();
+        let edge_ptr = wiring.edges.as_ptr();
+        let edge_cap = wiring.edges.capacity();
+        for _ in 0..32 {
+            maze.route_net_into(&req, STEP * 2, 0, &mut wiring).unwrap();
+            maze.occupy(&wiring, true);
+            maze.occupy(&wiring, false);
+            assert_eq!(maze.heap.capacity(), heap_cap);
+            assert_eq!(maze.path_buf.as_ptr(), path_ptr);
+            assert_eq!(maze.path_buf.capacity(), path_cap);
+            assert_eq!(maze.occ_buf.as_ptr(), occ_ptr);
+            assert_eq!(maze.occ_buf.capacity(), occ_cap);
+            assert_eq!(wiring.edges.as_ptr(), edge_ptr);
+            assert_eq!(wiring.edges.capacity(), edge_cap);
+        }
+
+        maze.epoch = u32::MAX;
+        maze.stamp.fill(u32::MAX);
+        maze.route_net_into(&req, STEP * 2, 0, &mut wiring).unwrap();
+        assert_eq!(maze.epoch, 1);
+        assert!(!wiring.edges.is_empty());
+        assert!(maze.stamp.iter().all(|&s| s == 0 || s == 1));
+
+        let multi = NetReq {
+            name: "multi".into(),
+            id: 2,
+            terms: vec![
+                vec![Node::new(0, 0, 0)],
+                vec![Node::new(0, 5, 0)],
+                vec![Node::new(1, 5, 5)],
+            ],
+            margin: 2,
+        };
+        maze.epoch = u32::MAX;
+        maze.stamp.fill(u32::MAX);
+        maze.route_net_into(&multi, STEP * 2, 0, &mut wiring)
+            .unwrap();
+        assert!(maze.epoch >= 1 && maze.epoch <= 2);
+        assert!(!wiring.edges.is_empty());
     }
 }

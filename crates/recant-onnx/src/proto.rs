@@ -168,7 +168,10 @@ pub fn model(buf: &[u8]) -> Result<Model, ImportError> {
                         _ => {}
                     }
                 }
-                if m.opsets.iter().any(|(d, _)| *d == domain) {
+                fn norm(d: &str) -> &str {
+                    if d.is_empty() { "ai.onnx" } else { d }
+                }
+                if m.opsets.iter().any(|(d, _)| norm(d) == norm(&domain)) {
                     return Err(duplicate("opset import", &domain));
                 }
                 capped(
@@ -362,6 +365,7 @@ fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
     let mut a = Attr::default();
     let mut ints = Vec::new();
     let mut refused = None;
+    let mut attr_type = None;
     for f in Reader::new(buf).map_err(wire(A))? {
         let f = f.map_err(wire(A))?;
         match f.number {
@@ -373,15 +377,31 @@ fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
             6 | 11 => refused = Some(true),
             22 | 23 => refused = Some(false),
             5 | 7 | 9 | 10 | 14 | 15 | 21 => a.other = true,
-            20 => match int32(&f, A)? {
-                5 | 10 => refused = Some(true),
-                11 | 12 => refused = Some(false),
-                _ => {}
-            },
+            20 => {
+                let ty = int32(&f, A)?;
+                match ty {
+                    5 | 10 => refused = Some(true),
+                    11 | 12 => refused = Some(false),
+                    _ => attr_type = Some(ty),
+                }
+            }
             _ => {}
         }
     }
     a.ints = ints.into_iter().map(|v| v as i64).collect();
+    if let Some(ty) = attr_type {
+        let valid = match ty {
+            0 => true,
+            1 => a.f.is_some() && a.i.is_none() && a.s.is_none() && a.ints.is_empty(),
+            2 => a.i.is_some() && a.f.is_none() && a.s.is_none() && a.ints.is_empty(),
+            3 => a.s.is_some() && a.f.is_none() && a.i.is_none() && a.ints.is_empty(),
+            7 => a.f.is_none() && a.i.is_none() && a.s.is_none(),
+            _ => false,
+        };
+        if !valid {
+            a.other = true;
+        }
+    }
     match refused {
         Some(true) => Err(ImportError::Subgraph {
             node: node.to_string(),

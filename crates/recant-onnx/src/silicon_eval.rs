@@ -5,6 +5,7 @@ use crate::emit_linear::validate_linear_chain;
 use crate::linear::{LinearLayer, LinearRequant};
 use crate::qparams::refuse;
 use crate::silicon::{SiliconKind, SiliconProgram};
+use crate::silicon_attn::{eval_rev_attention_modular, eval_rev_transformer_modular};
 use crate::silicon_emit::check_bounds;
 
 pub(crate) const fn width_mask(width: usize) -> u32 {
@@ -273,6 +274,26 @@ pub(crate) fn eval_program_dir(
                 out[base..base + d].copy_from_slice(&s1[tok * d..(tok + 1) * d]);
                 out[base + d..base + 2 * d].copy_from_slice(&s2[tok * d..(tok + 1) * d]);
             }
+        }
+        SiliconKind::RevAttention(attn) => {
+            let delta =
+                eval_rev_attention_modular(attn, &out[prog.input_vars.clone()], prog.width)?;
+            for (slot, dv) in out[prog.output_vars.clone()].iter_mut().zip(delta) {
+                *slot = if inverse {
+                    slot.wrapping_sub(dv)
+                } else {
+                    slot.wrapping_add(dv)
+                } & mask;
+            }
+        }
+        SiliconKind::RevTransformer(net) => {
+            let res = eval_rev_transformer_modular(
+                net,
+                &out[prog.input_vars.clone()],
+                prog.width,
+                inverse,
+            )?;
+            out[prog.output_vars.clone()].copy_from_slice(&res);
         }
     }
     Ok(out)

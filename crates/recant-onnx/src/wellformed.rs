@@ -24,12 +24,15 @@ use std::collections::HashSet;
 
 pub(crate) type OpSpec = (&'static str, usize, usize, usize, usize);
 
-pub(crate) fn check_opset(m: &Model) -> Result<(), ImportError> {
-    let opset = m
-        .opsets
+pub(crate) fn default_opset(m: &Model) -> i64 {
+    m.opsets
         .iter()
         .find(|(d, _)| d.is_empty() || d == "ai.onnx")
-        .map_or(0, |o| o.1);
+        .map_or(0, |o| o.1)
+}
+
+pub(crate) fn check_opset(m: &Model) -> Result<(), ImportError> {
+    let opset = default_opset(m);
     if opset < 13 {
         return Err(ImportError::Opset(opset));
     }

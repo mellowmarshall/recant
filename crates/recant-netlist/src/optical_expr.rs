@@ -388,6 +388,20 @@ impl RevBuilder {
             }
             return Ok(());
         }
+        if matches!(op, UpdateOp::Add | UpdateOp::Sub)
+            && let Expr::Bin(BinOp::Mul, a_expr, b_expr) = e
+            && let (Expr::Val(va), Expr::Val(vb)) = (a_expr.as_ref(), b_expr.as_ref())
+        {
+            let wa = env
+                .get(*va)
+                .ok_or_else(|| format!("{va:?} not live"))?
+                .to_vec();
+            let wb = env
+                .get(*vb)
+                .ok_or_else(|| format!("{vb:?} not live"))?
+                .to_vec();
+            return self.emit_mul_inplace(op == UpdateOp::Sub, &wa, &wb, dst_wires);
+        }
         if op == UpdateOp::Xor
             && let Expr::Bin(BinOp::And, a_expr, b_expr) = e
             && let (Expr::Val(va), Expr::Val(vb)) = (a_expr.as_ref(), b_expr.as_ref())

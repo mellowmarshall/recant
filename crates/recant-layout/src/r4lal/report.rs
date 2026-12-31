@@ -24,8 +24,12 @@ impl SiliconBuild {
                 )
             })
             .collect();
+        let input_range_field = match self.input_range {
+            Some((lo, hi)) => format!("  \"input_range\": [{lo}, {hi}],\n"),
+            None => String::new(),
+        };
         format!(
-            "{{\n  \"schema_version\": \"{REPORT_SCHEMA}\",\n  \"name\": \"{}\",\n  \"arithmetic\": \"{}\",\n  \"width_um\": {:.3},\n  \"height_um\": {:.3},\n  \"useful_logic_ops\": {},\n  \"logic_cells\": {},\n  \"placed_cells\": {},\n  \"stages\": {},\n  \"transistors\": {},\n  \"worst_rail_cap_f\": {:.6e},\n  \"mim_caps\": {},\n  \"zero_garbage\": {},\n  \"drc_violations\": {},\n  \"extraction_issues\": {},\n  \"nets\": {},\n  \"pins\": {},\n  \"opens\": {},\n  \"shorts\": {},\n  \"lvs_match\": {},\n  \"asta_passed\": {},\n  \"clock\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"schema_version\": \"{REPORT_SCHEMA}\",\n  \"name\": \"{}\",\n  \"arithmetic\": \"{}\",\n{input_range_field}  \"width_um\": {:.3},\n  \"height_um\": {:.3},\n  \"useful_logic_ops\": {},\n  \"logic_cells\": {},\n  \"placed_cells\": {},\n  \"stages\": {},\n  \"transistors\": {},\n  \"worst_rail_cap_f\": {:.6e},\n  \"mim_caps\": {},\n  \"zero_garbage\": {},\n  \"drc_violations\": {},\n  \"extraction_issues\": {},\n  \"nets\": {},\n  \"pins\": {},\n  \"opens\": {},\n  \"shorts\": {},\n  \"lvs_match\": {},\n  \"asta_passed\": {},\n  \"clock\": [\n{}\n  ]\n}}\n",
             self.net.name,
             self.arithmetic,
             self.width_um,

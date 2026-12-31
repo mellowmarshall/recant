@@ -68,12 +68,8 @@ pub(crate) fn emit_revnet(
     net: &RevNet,
     opts: SiliconOptions,
 ) -> Result<SiliconProgram, ImportError> {
+    opts.validate()?;
     let width = opts.width;
-    if width == 0 || width > 32 {
-        return refuse(format!(
-            "silicon register width {width} is out of range 1..=32"
-        ));
-    }
     if net.blocks.is_empty() || net.stream_width == 0 || net.tokens == 0 {
         return refuse(
             "RevNet requires positive stream width, tokens, and at least one block".into(),
@@ -123,7 +119,14 @@ pub(crate) fn emit_revnet(
     }
     let total_vars = total_stream + max_hidden + max_relu_temps;
     check_bounds(total_layers, total_taps, total_vars)?;
-    check_revnet_overflow(net, &branch_offsets, width, opts.overflow)?;
+    check_revnet_overflow(
+        net,
+        &branch_offsets,
+        width,
+        opts.input_range,
+        opts.lowering,
+        opts.overflow,
+    )?;
 
     let mut vars = Vec::with_capacity(total_vars);
     for i in 0..total_stream {
@@ -210,6 +213,7 @@ pub(crate) fn emit_revnet(
         zero_vars,
         width,
         overflow: opts.overflow,
+        input_range: opts.input_range,
         stats,
         kind: SiliconKind::RevNet(net.clone()),
     })

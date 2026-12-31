@@ -162,4 +162,77 @@ impl RevBuilder {
         self.emit_carry_add(a, b)?;
         flip(self)
     }
+
+    #[doc = "In-place modular shift-add multiply `dst += a * b` or `dst -= a * b` (`mod 2^W`) with `O(W)` scratch."]
+    pub(crate) fn emit_mul_inplace(
+        &mut self,
+        sub: bool,
+        wa: &[usize],
+        wb: &[usize],
+        dst: &[usize],
+    ) -> Result<(), String> {
+        let w = dst.len();
+        if w == 0 {
+            return Ok(());
+        }
+        let active = |ws: &[usize]| ws.iter().filter(|&&b| self.known[b] != Some(false)).count();
+        let (wa, wb) = if active(wa) < active(wb) {
+            (wb, wa)
+        } else {
+            (wa, wb)
+        };
+        let mut pp = Vec::with_capacity(w);
+        for k in (0..w).rev() {
+            let len = w - k;
+            if self.known[wb[k]] == Some(false) {
+                continue;
+            }
+            if len == 1 {
+                if self.known[wa[0]] == Some(false) {
+                    continue;
+                }
+                if wb[k] == wa[0] {
+                    self.emit_cnot(wa[0], dst[k])?;
+                } else {
+                    self.emit_toffoli(wb[k], wa[0], dst[k])?;
+                }
+                continue;
+            }
+            if wa[..len].iter().all(|&b| self.known[b] == Some(false)) {
+                continue;
+            }
+            pp.clear();
+            for i in 0..len {
+                let s = self.alloc_scratch_for([wb[k], wa[i]].into_iter());
+                pp.push(s);
+                if self.known[wa[i]] == Some(false) {
+                    continue;
+                }
+                if wb[k] == wa[i] {
+                    self.emit_cnot(wa[i], s)?;
+                } else {
+                    self.emit_toffoli(wb[k], wa[i], s)?;
+                }
+            }
+            if sub {
+                self.emit_sub_inplace(&pp, &dst[k..])?;
+            } else {
+                self.emit_add_inplace(&pp, &dst[k..])?;
+            }
+            for i in (0..len).rev() {
+                if self.known[wa[i]] == Some(false) {
+                    continue;
+                }
+                if wb[k] == wa[i] {
+                    self.emit_cnot(wa[i], pp[i])?;
+                } else {
+                    self.emit_toffoli(wb[k], wa[i], pp[i])?;
+                }
+            }
+            for &s in pp.iter().rev() {
+                self.free_scratch(s);
+            }
+        }
+        Ok(())
+    }
 }

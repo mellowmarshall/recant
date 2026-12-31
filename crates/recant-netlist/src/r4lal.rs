@@ -157,6 +157,8 @@ pub struct R4lalMetrics {
     pub buffer_count: u64,
     #[doc = "Reduced (commuting-inverse cancelled) logical gate operations excluding alignment buffers, swaps, and complements."]
     pub useful_logic_ops: u64,
+    #[doc = "Uncapped polarity-aware useful logic ops of the lowered staged gate sequence before any direct-synthesis bound."]
+    pub raw_staged_ops: u64,
     #[doc = "Total MOSFET count across all cells plus stage-0 regenerative cores."]
     pub transistor_count: u64,
     #[doc = "Active cell count per clock phase `[Phi0, Phi1, Phi2, Phi3]`."]

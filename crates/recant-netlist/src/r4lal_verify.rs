@@ -1,150 +1,14 @@
-#![doc = "Verification, commuting useful-op cancellation, and structural metrics for bijective R4LAL-2W netlists."]
+#![doc = "Verification and structural metrics for bijective R4LAL-2W netlists."]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::adiabatic::ClockPhase;
-use crate::optical::RevGate;
 use crate::r4lal::{
     R4lalCell, R4lalCellKind, R4lalError, R4lalMetrics, R4lalNetlist, R4lalWire, R4lalWireCollapse,
 };
 use crate::r4lal_scratch::prove_scratch_outputs;
 
 const MAX_EXHAUSTIVE_FREE_BITS: usize = 12;
-
-fn xor_controls_and_target(g: RevGate) -> Option<([Option<usize>; 2], usize)> {
-    match g {
-        RevGate::Not { target } => Some(([None, None], target)),
-        RevGate::Cnot { control, target } => Some(([Some(control), None], target)),
-        RevGate::Toffoli {
-            control1,
-            control2,
-            target,
-        } => Some(([Some(control1), Some(control2)], target)),
-        RevGate::Swap { .. } | RevGate::Fredkin { .. } | RevGate::OeoAbsorb { .. } => None,
-    }
-}
-
-fn gate_all_and_write_bits(g: RevGate) -> ([Option<usize>; 3], [Option<usize>; 2]) {
-    match g {
-        RevGate::Not { target } | RevGate::OeoAbsorb { target } => {
-            ([Some(target), None, None], [Some(target), None])
-        }
-        RevGate::Swap { a, b } => ([Some(a), Some(b), None], [Some(a), Some(b)]),
-        RevGate::Cnot { control, target } => {
-            ([Some(control), Some(target), None], [Some(target), None])
-        }
-        RevGate::Toffoli {
-            control1,
-            control2,
-            target,
-        } => (
-            [Some(control1), Some(control2), Some(target)],
-            [Some(target), None],
-        ),
-        RevGate::Fredkin { control, a, b } => {
-            ([Some(control), Some(a), Some(b)], [Some(a), Some(b)])
-        }
-    }
-}
-
-fn gates_commute(a: RevGate, b: RevGate) -> bool {
-    if let (Some((ca, ta)), Some((cb, tb))) =
-        (xor_controls_and_target(a), xor_controls_and_target(b))
-    {
-        let a_writes_b_ctrl = cb.into_iter().flatten().any(|x| x == ta);
-        let b_writes_a_ctrl = ca.into_iter().flatten().any(|x| x == tb);
-        return !a_writes_b_ctrl && !b_writes_a_ctrl;
-    }
-    let (all_a, wr_a) = gate_all_and_write_bits(a);
-    let (all_b, wr_b) = gate_all_and_write_bits(b);
-    let a_hits_b = wr_a
-        .into_iter()
-        .flatten()
-        .any(|w| all_b.into_iter().flatten().any(|x| w == x));
-    let b_hits_a = wr_b
-        .into_iter()
-        .flatten()
-        .any(|w| all_a.into_iter().flatten().any(|x| w == x));
-    !a_hits_b && !b_hits_a
-}
-
-fn same_self_inverse(a: RevGate, b: RevGate) -> bool {
-    match (a, b) {
-        (RevGate::Swap { a: a1, b: b1 }, RevGate::Swap { a: a2, b: b2 }) => {
-            (a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)
-        }
-        (
-            RevGate::Cnot {
-                control: c1,
-                target: t1,
-            },
-            RevGate::Cnot {
-                control: c2,
-                target: t2,
-            },
-        ) => c1 == c2 && t1 == t2,
-        (
-            RevGate::Toffoli {
-                control1: a1,
-                control2: b1,
-                target: t1,
-            },
-            RevGate::Toffoli {
-                control1: a2,
-                control2: b2,
-                target: t2,
-            },
-        ) => t1 == t2 && ((a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)),
-        (
-            RevGate::Fredkin {
-                control: c1,
-                a: a1,
-                b: b1,
-            },
-            RevGate::Fredkin {
-                control: c2,
-                a: a2,
-                b: b2,
-            },
-        ) => c1 == c2 && ((a1 == a2 && b1 == b2) || (a1 == b2 && b1 == a2)),
-        _ => false,
-    }
-}
-
-#[doc = "Logic gates left after commuting inverses cancel. Complements are dual-rail wire swaps, so they neither count nor block a cancellation."]
-pub(crate) fn compute_useful_logic_ops(gates: &[RevGate]) -> u64 {
-    let logic = |g: &&RevGate| !matches!(g, RevGate::Not { .. });
-    let mut cur: Vec<RevGate> = gates.iter().filter(logic).copied().collect();
-    loop {
-        let mut next: Vec<RevGate> = Vec::with_capacity(cur.len());
-        let mut changed = false;
-        for g in cur {
-            let mut cancelled = None;
-            for idx in (0..next.len()).rev() {
-                if same_self_inverse(next[idx], g) {
-                    cancelled = Some(idx);
-                    break;
-                }
-                if !gates_commute(next[idx], g) {
-                    break;
-                }
-            }
-            if let Some(idx) = cancelled {
-                next.remove(idx);
-                changed = true;
-            } else {
-                next.push(g);
-            }
-        }
-        cur = next;
-        if !changed {
-            break;
-        }
-    }
-    cur.into_iter()
-        .filter(|g| !matches!(g, RevGate::Swap { .. } | RevGate::OeoAbsorb { .. }))
-        .count() as u64
-}
 
 pub(crate) fn compute_metrics(
     wires: &[R4lalWire],
@@ -201,6 +65,7 @@ pub(crate) fn compute_metrics(
         cell_count: cells.len() as u64,
         buffer_count,
         useful_logic_ops,
+        raw_staged_ops: useful_logic_ops,
         transistor_count,
         phase_cells,
         phase_fets,

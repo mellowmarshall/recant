@@ -6,7 +6,7 @@ use recant_mir::interp::{self, State};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::park::{Gives, Need, summaries};
 use recant_onnx::emit::Layout;
-use recant_onnx::tensor::{FLOAT, INT8, INT32, INT64};
+use recant_onnx::tensor::{BOOL, FLOAT, INT8, INT32, INT64};
 
 pub(crate) fn value_info(name: &str, elem: i32, dims: &[i64]) -> Raw {
     let shape_fields: Vec<(u32, Raw)> = dims
@@ -51,6 +51,15 @@ pub(crate) fn tensor_i64(name: &str, dims: &[i64], vals: &[i64]) -> Raw {
     f.push((2, Raw::V(INT64 as u64)));
     f.push((8, text(name)));
     let raw: Vec<u8> = vals.iter().flat_map(|v| v.to_le_bytes()).collect();
+    f.push((9, Raw::B(raw)));
+    Raw::B(encode(&Msg(f)))
+}
+
+pub(crate) fn tensor_bool(name: &str, dims: &[i64], vals: &[bool]) -> Raw {
+    let mut f: Vec<(u32, Raw)> = dims.iter().map(|&d| (1, Raw::V(d as u64))).collect();
+    f.push((2, Raw::V(BOOL as u64)));
+    f.push((8, text(name)));
+    let raw: Vec<u8> = vals.iter().map(|&v| u8::from(v)).collect();
     f.push((9, Raw::B(raw)));
     Raw::B(encode(&Msg(f)))
 }

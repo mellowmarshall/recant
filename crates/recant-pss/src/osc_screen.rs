@@ -12,6 +12,7 @@ pub use physics::{
 use physics::{evaluate_corner, non_negative, positive};
 use recant_em3d::Performance;
 use serde_json::{Value, json};
+pub(crate) use spec::parse_scaled_decimal;
 pub use spec::{OscFamily, OscNode, OscPlane, parse_mhz_to_exact_hz, parse_spec_json};
 use std::{collections::BTreeMap, f64::consts::TAU, path::Path};
 

@@ -5055,7 +5055,7 @@ row, or a changed key or status fails it. The rest of the file is held
 by the no-solver rules of `--check`: the order of the rows, a query row
 no certificate row names, and a row of a test that is not recorded. A
 Tier 1 test of each binary holds its list of bodies to `RECORDED`. The 2
-tests take 13.6 s and 1.3 s (logan-MS-7C56, 6 threads; the 8 replays
+tests take 13.6 s and 1.3 s (reference x86_64 host, 6 threads; the 8 replays
 they replace took 19.0 s and 1.3 s), under their work budgets. A refusal
 is at most 10 lines (the count of differing rows, the first 5, cut to 160
 characters, the full log and the writer's command); the full log is

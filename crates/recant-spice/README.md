@@ -30,7 +30,7 @@ nor Contingency A held. The run had `0` derived-margin exits and no
 oscillation. It halted on the `4/8` hold by cycle `1,023` and on
 `eta_Each` below `0.975`.
 
-The run: MSIGaming, `9.54 h`, peak RSS `1.917 GiB`, `96` segments
+The run: reference x86_64 host, `9.54 h`, peak RSS `1.917 GiB`, `96` segments
 (`1,536` cycles), `K = 1` `SymTree`, `R = 1,539`, `Fblk = 1538`,
 `20.000000 pF` exact on all 8 rails.
 
@@ -130,7 +130,7 @@ pre-registered Gate 2 rule (`verdict`) without change. No threshold,
 
 | Item | Value |
 |---|---|
-| Host | MSIGaming |
+| Host | reference x86_64 host |
 | Store | dedicated scratch store (`RECANT_G3_STORE`), seeded from the `c512` run |
 | Segments | `190` (`62` cached in `c0..511`, `128` live in `c512..1535`) |
 | ngspice wall, `c512..1535` | `33.04 h` (`116.2 s/cycle`), three resumed parts |

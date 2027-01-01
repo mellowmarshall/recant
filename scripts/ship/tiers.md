@@ -174,8 +174,8 @@ place of §15's seconds:
   hour) or per-binary scaling against CI job 10318 (`tier1-20261114T183153Z`
   = 293.36 s sum / 297 s wall; `tier2-20261114T183651Z` = 206.61 s).
 - **Reference seconds and wall time, for information only** (2026-11-16,
-  host msigaming-wsl, `--test-threads=6`, after the build step). Reference
-  seconds normalize local wall time on msigaming-wsl against CI job
+  reference x86_64 WSL host, `--test-threads=6`, after the build step). Reference
+  seconds normalize local wall time on the reference x86_64 WSL host against CI job
   10318 (`tier1-20261114T183153Z.log`: 293.36 s binary sum / 297 s wall;
   `tier2-20261114T183651Z.log`: 206.61 s) because host speed varies
   2x–3x across days. Each Tier 1 binary is scaled by CI job 10318's
@@ -213,7 +213,7 @@ relation's two gaps).
   made again from the source. A certificate whose text is new or changed
   has no row, and the test fails with the writer's command. Both are
   Tier 2 tests under their work budgets (`recant_meter_budgets`) and
-  Tier 2's hang guard; they take 13.6 s and 1.3 s (logan-MS-7C56, 6
+  Tier 2's hang guard; they take 13.6 s and 1.3 s (reference x86_64 host, 6
   threads; the 8 replays they replace took 19.0 s and 1.3 s). The bodies
   run once on a ship.
 - **What `scripts/generate/all.sh --check` checks** (the `generations`
@@ -260,7 +260,7 @@ relation's two gaps).
   `refused_wide` and of `saturating_rounding_doubling_high_mul` by the
   two-word product, #496); a listed certificate that proves, or is refuted, fails the test
   until its entry is removed.
-- **Its time** (host logan-MS-7C56, 6 threads, `RECANT_CERT_HELPERS=3`,
+- **Its time** (reference x86_64 host, 6 threads, `RECANT_CERT_HELPERS=3`,
   after the build step): the whole `backend_audit` binary takes 17 s on a
   warm cache; the cross-check alone took 508.8 s on a cold one (#551),
   and the whole binary asked anew with no cache (`recant-certs-lock
@@ -314,7 +314,7 @@ tests remain opt-in.
 
 Baseline measurement from #557/#574:
 
-- **When and where:** 2026-11-16, main `22ba3bf`, host logan-MS-7C56,
+- **When and where:** 2026-11-16, main `22ba3bf`, reference x86_64 host,
   the pinned Z3 and the shared certificate cache, `RECANT_CERT_HELPERS=3`,
   `--test-threads=2`, through `runlog` under a hang guard.
 - **What ran:** every `needs Z3` test of `recant-smt`'s `certs` binary
